@@ -10,7 +10,7 @@ import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.SkipTime
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.StreamPicker
-import cx.miruro.app.data.embed.EmbedResolver
+import cx.miruro.app.data.embed.MirrorResolver
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.embed.SourceStream
@@ -178,19 +178,20 @@ class PlayerViewModel(
         if (request.alternates.isEmpty()) return
 
         viewModelScope.launch {
-            val resolver = EmbedResolver()
+            val resolver = MirrorResolver()
             // Bounded: a long mirror list is not worth a minute of background page loads.
             for (mirror in request.alternates.take(MAX_BACKGROUND_SOURCES)) {
                 if (_state.value.options.any { it.label == mirror.label }) continue
-                val stream = resolver.resolve(context, mirror.url, mirror.label) ?: continue
+                val stream = resolver.sources(context, mirror.url, mirror.label).firstOrNull()
+                    ?: continue
                 ResolvedPlaybackCache.addSource(
                     request.cacheKey,
-                    SourceStream(mirror.label, stream)
+                    SourceStream(stream.provider, stream, origin = mirror.url)
                 )
                 _state.update {
                     it.copy(
                         options =
-                            it.options + StreamOption("embed", mirror.label, stream.asStream())
+                            it.options + StreamOption("embed", stream.provider, stream.asStream())
                     )
                 }
             }

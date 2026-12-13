@@ -10,6 +10,8 @@ import cx.miruro.app.data.SourceStore
 import cx.miruro.app.data.StyleStore
 import cx.miruro.app.data.UpdateChecker
 import cx.miruro.app.data.WatchlistStore
+import cx.miruro.app.data.embed.MirrorRankStore
+import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.oneshows.OneShowsApi
 import cx.miruro.app.data.oneshows.OneShowsStore
 import java.io.File
@@ -52,6 +54,8 @@ class MiruroApp : Application() {
         prefs = PlaybackPrefsStore(File(filesDir, "track-preference.txt"))
         autoSkip = AutoSkipStore(File(filesDir, "auto-skip.json"))
         watchlist = WatchlistStore(File(filesDir, "watchlist.json"))
+        ResolvedPlaybackCache.attach(File(filesDir, "resolved-playback.json"))
+        MirrorRankStore.attach(File(filesDir, "mirror-rank.json"))
         updates = UpdateChecker(this)
         updates.checkInBackground(
             kotlinx.coroutines.CoroutineScope(

@@ -42,6 +42,7 @@ import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.PlaybackPrefsStore
 import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.StyleStore
+import cx.miruro.app.data.embed.MirrorRankStore
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.windowAt
@@ -95,8 +96,14 @@ fun PlayerScreen(
         controller.attach()
         PlaybackDiagnostics.attach(controller.player)
         controller.onPlaybackFailure = {
-            // A cached embed URL that gets refused is stale: ask the mirror again next time.
-            direct?.let { ResolvedPlaybackCache.remove(it.cacheKey) }
+            // A refused source is demoted, not dropped: the rest of the entry can still play, and a
+            // transient blip must not force a full re-resolve.
+            direct?.let { request ->
+                val failed = vm.state.value.stream?.provider ?: request.stream.provider
+                ResolvedPlaybackCache.demote(request.cacheKey, failed)?.origin?.let { origin ->
+                    if (origin.isNotBlank()) MirrorRankStore.markFailure(origin)
+                }
+            }
             vm.nextOptionOnFailure()
         }
         controller.onPlaybackEnded = {

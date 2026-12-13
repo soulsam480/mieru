@@ -50,6 +50,8 @@ watch progress.
 
 **Player** (one screen for anime, TV and movies)
 - HLS and mp4 mirrors through ExoPlayer, automatic quality
+- Vidrock mirrors resolve over the site's JSON API instead of a WebView, and every playlist is
+  range-checked before it reaches the player; dead hosts are skipped
 - `Source` sheet lists every mirror that resolved a playlist; the remaining mirrors are resolved in
   the background and appended as they succeed, and playback falls back automatically when one dies
 - Subtitles: the embed's own tracks, plus `.srt` tracks side-loaded from OpenSubtitles, picked by
@@ -145,6 +147,11 @@ What it proves:
 | `TrackPreferenceTest` | Sub/Dub preference decides which track is offered first |
 | `LatestFeedTest` | the latest feed contains no raw-only airings |
 | `VersionRulesTest` | dotted version comparison for the updater |
+| `VidrockProtocolTest` | AES-GCM decrypt, structural key extraction, tv/movie API routes |
+| `VidrockLiveTest` | the direct resolver against the live site, plus the dead-host health check |
+| `ResolvedPlaybackCacheTest` | resolve cache disk round trip, 20-minute TTL, 100-entry cap, demotion |
+| `MirrorRankStoreTest` | last-good mirror ordering and persistence |
+| `StreamHealthTest` | 2xx/403/HLS-body health decisions |
 
 Providers vary between calls, so the chain test tries sources the way the app does and only
 requires that one of them plays.
@@ -154,7 +161,8 @@ requires that one of them plays.
 ```
 data/    MiruroApi · EndpointStore · Payload · Models · StreamPicker · FranchiseStore
          oneshows/OneShowsApi · OneShowsStore
-         embed/EmbedResolver · PlaybackRequest · PlaybackHandoff · ResolvedPlaybackCache
+         embed/EmbedResolver · MirrorResolver · VidrockResolver · StreamHealthCheck ·
+         MirrorRankStore · PlaybackRequest · PlaybackHandoff · ResolvedPlaybackCache
          subtitles/OpenSubtitles · ProgressStore · SubtitleStyle · Http
 ui/      list/ · detail/ · media/ · settings/ · player/  (Kotlin + Compose, Material 3)
 ```
