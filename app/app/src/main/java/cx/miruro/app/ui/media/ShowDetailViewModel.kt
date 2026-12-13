@@ -1,13 +1,18 @@
 package cx.miruro.app.ui.media
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cx.miruro.app.data.Subtitle
-import cx.miruro.app.data.embed.EmbedResolver
+import cx.miruro.app.data.embed.MirrorRace
+import cx.miruro.app.data.embed.MirrorRankStore
+import cx.miruro.app.data.embed.MirrorResolver
 import cx.miruro.app.data.embed.MirrorSource
+import cx.miruro.app.data.embed.MirrorSourceResolver
 import cx.miruro.app.data.embed.ResolvedEmbed
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.embed.SourceStream
+import cx.miruro.app.data.embed.VidrockResolver
 import cx.miruro.app.data.oneshows.MediaDetail
 import cx.miruro.app.data.oneshows.MediaEpisode
 import cx.miruro.app.data.oneshows.MediaKind
@@ -16,6 +21,9 @@ import cx.miruro.app.data.oneshows.SeasonInfo
 import cx.miruro.app.data.subtitles.OpenSubtitles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,9 +54,15 @@ data class ShowDetailUiState(
     val resolveError: String? = null
 )
 
-class ShowDetailViewModel(private val api: OneShowsApi, private val kind: MediaKind) : ViewModel() {
+class ShowDetailViewModel(
+    private val api: OneShowsApi,
+    private val kind: MediaKind,
+    private val mirrors: MirrorSourceResolver = MirrorResolver(),
+    raceTimeoutMs: Long = RACE_TIMEOUT_MS,
+    staggerMs: Long = STAGGER_MS
+) : ViewModel() {
 
-    private val resolver = EmbedResolver()
+    private val race = MirrorRace(timeoutMs = raceTimeoutMs, staggerMs = staggerMs)
 
     private val _state = MutableStateFlow(ShowDetailUiState())
     val state: StateFlow<ShowDetailUiState> = _state.asStateFlow()
@@ -142,7 +156,11 @@ class ShowDetailViewModel(private val api: OneShowsApi, private val kind: MediaK
             }
     }
 
-    /** Tries each mirror in order until one page hands back a playlist. */
+    /**
+     * Plays a cached resolve when its first-ranked source is still served; otherwise races the
+     * mirrors: direct ones over HTTP, the rest in parallel hidden WebViews. The first healthy
+     * result opens playback and the losers are cancelled, so a slow mirror cannot hold the tap.
+     */
     fun resolvePlayback(
         context: android.content.Context,
         season: Int,
@@ -151,24 +169,9 @@ class ShowDetailViewModel(private val api: OneShowsApi, private val kind: MediaK
     ) {
         if (_state.value.resolving) return
 
-        // Returning from the player, or reopening the page, should not spin up a WebView again.
+        val startedAt = System.currentTimeMillis()
         val cacheKey = ResolvedPlaybackCache.Key(mediaId, kind.name, season, episode)
         val cached = ResolvedPlaybackCache.get(cacheKey)
-        if (cached != null) {
-            _state.update {
-                it.copy(
-                    resolved = cached.sources.firstOrNull()?.stream,
-                    resolvedCaption = cached.caption,
-                    resolvedSeason = season,
-                    resolvedEpisode = episode,
-                    resolvedStartMs = startMs,
-                    resolvedAlternates = cached.untried,
-                    resolvedSubtitles = cached.subtitles,
-                    resolveError = null
-                )
-            }
-            return
-        }
 
         _state.update {
             it.copy(
@@ -180,61 +183,172 @@ class ShowDetailViewModel(private val api: OneShowsApi, private val kind: MediaK
         }
 
         viewModelScope.launch {
-            // Subtitles come from OpenSubtitles, not the mirrors, so fetch them in parallel.
-            val subtitles = subtitlesFor(season, episode)
-
-            val providers =
-                runCatching { api.embedProviders(mediaId, kind, season, episode) }.getOrNull()
-            if (providers.isNullOrEmpty()) {
-                _state.update {
-                    it.copy(
-                        resolving = false,
-                        resolvingEpisode = null,
-                        resolveError = "No mirrors found"
-                    )
-                }
-                return@launch
-            }
-
-            var failure = "No mirror returned a playlist"
-            for ((index, provider) in providers.withIndex()) {
-                val stream = resolver.resolve(context, provider.url, provider.label)
-                if (stream != null) {
-                    val caption =
-                        if (kind == MediaKind.MOVIE) "Movie" else "S$season E$episode"
-                    val untried =
-                        providers
-                            .drop(index + 1)
-                            .map { MirrorSource(label = it.label, url = it.url) }
-                    ResolvedPlaybackCache.put(
-                        cacheKey,
-                        ResolvedPlaybackCache.Hit(
-                            sources = listOf(SourceStream(provider.label, stream)),
-                            caption = caption,
-                            untried = untried,
-                            subtitles = subtitles
-                        )
-                    )
-                    _state.update {
-                        it.copy(
-                            resolving = false,
-                            resolvingEpisode = null,
-                            resolved = stream,
-                            resolvedCaption = caption,
-                            resolvedSeason = season,
-                            resolvedEpisode = episode,
-                            resolvedStartMs = startMs,
-                            resolvedAlternates = untried,
-                            resolvedSubtitles = subtitles
-                        )
-                    }
+            if (cached != null && cached.sources.isNotEmpty()) {
+                val hit = healthyCached(cacheKey, cached)
+                if (hit != null) {
+                    publish(hit, season, episode, startMs)
                     return@launch
                 }
-                failure = "${provider.label} did not return a playlist"
             }
-            _state.update {
-                it.copy(resolving = false, resolvingEpisode = null, resolveError = failure)
+            resolveFresh(context, cacheKey, season, episode, startMs, startedAt)
+        }
+    }
+
+    /** Cached URLs expire too: offer the best-ranked one that still answers, and retire the rest. */
+    private suspend fun healthyCached(
+        key: ResolvedPlaybackCache.Key,
+        hit: ResolvedPlaybackCache.Hit
+    ): ResolvedPlaybackCache.Hit? {
+        val ranked = hit.sources.sortedBy { MirrorRankStore.sortKey(it.origin) }
+        val checked: List<Pair<SourceStream, Boolean>> =
+            coroutineScope {
+                val scope = this
+                ranked
+                    .map { source -> scope.async { source to mirrors.isHealthy(source.stream) } }
+                    .awaitAll()
             }
+
+        checked.filterNot { it.second }.forEach { (source, _) ->
+            MirrorRankStore.markFailure(source.origin)
+            ResolvedPlaybackCache.demote(key, source.label)
+        }
+
+        val winner = checked.firstOrNull { it.second }?.first
+        if (winner == null) {
+            ResolvedPlaybackCache.remove(key)
+            return null
+        }
+        MirrorRankStore.markSuccess(winner.origin)
+        return hit.copy(
+            sources = listOf(winner) + hit.sources.filterNot { it.label == winner.label }
+        )
+    }
+
+    private suspend fun resolveFresh(
+        context: android.content.Context,
+        key: ResolvedPlaybackCache.Key,
+        season: Int,
+        episode: Int,
+        startMs: Long,
+        startedAt: Long
+    ) {
+        // Subtitles do not depend on the mirrors, so they load while the race runs.
+        val subtitles = viewModelScope.async { subtitlesFor(season, episode) }
+        try {
+            val providers =
+                try {
+                    api.embedProviders(mediaId, kind, season, episode)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    null
+                }
+            if (providers.isNullOrEmpty()) {
+                failResolve("No mirrors found")
+                return
+            }
+
+            // Direct pages start first: they are the fast path, and rank only orders the WebViews.
+            val ordered =
+                providers
+                    .distinctBy { it.url }
+                    .sortedWith(
+                        compareBy(
+                            { if (VidrockResolver.supports(it.url)) 0 else 1 },
+                            { MirrorRankStore.sortKey(it.url) }
+                        )
+                    )
+            val outcome = race.first(ordered) { provider ->
+                mirrors.sources(context, provider.url, provider.label)
+            }
+            if (outcome == null) {
+                logW("no mirror won after ${System.currentTimeMillis() - startedAt}ms")
+                failResolve("No mirror returned a playlist")
+                return
+            }
+            logD(
+                "winner=${outcome.provider.label} +${System.currentTimeMillis() - startedAt}ms " +
+                    "from tap (race ${outcome.elapsedMs}ms)"
+            )
+
+            val caption = if (kind == MediaKind.MOVIE) "Movie" else "S$season E$episode"
+            val hit =
+                ResolvedPlaybackCache.Hit(
+                    sources =
+                        outcome.streams.map {
+                            SourceStream(
+                                label = it.provider,
+                                stream = it,
+                                origin = outcome.provider.url
+                            )
+                        },
+                    caption = caption,
+                    untried =
+                        ordered
+                            .filter { it.url != outcome.provider.url && it.url !in outcome.failed }
+                            .map { MirrorSource(label = it.label, url = it.url) },
+                    // Published without subtitles: playback starts as soon as a mirror is healthy.
+                    subtitles = emptyList()
+                )
+            ResolvedPlaybackCache.put(key, hit)
+            publish(hit, season, episode, startMs)
+
+            val tracks =
+                try {
+                    subtitles.await()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            if (tracks.isNotEmpty()) {
+                ResolvedPlaybackCache.addSubtitles(key, tracks)
+                _state.update { current ->
+                    if (current.resolvedSeason == season && current.resolvedEpisode == episode) {
+                        current.copy(resolvedSubtitles = tracks)
+                    } else {
+                        current
+                    }
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            failResolve(error.message ?: "No mirror returned a playlist")
+        } finally {
+            if (subtitles.isActive) subtitles.cancel()
+        }
+    }
+
+    private fun publish(hit: ResolvedPlaybackCache.Hit, season: Int, episode: Int, startMs: Long) {
+        _state.update {
+            it.copy(
+                resolving = false,
+                resolvingEpisode = null,
+                resolved = hit.sources.firstOrNull()?.stream,
+                resolvedCaption = hit.caption,
+                resolvedSeason = season,
+                resolvedEpisode = episode,
+                resolvedStartMs = startMs,
+                resolvedAlternates = hit.untried,
+                resolvedSubtitles = hit.subtitles,
+                resolveError = null
+            )
+        }
+    }
+
+    /** Local unit tests have no Android logger; logging must never affect a resolve. */
+    private fun logD(message: String) {
+        runCatching { Log.d(TAG, message) }
+    }
+
+    private fun logW(message: String) {
+        runCatching { Log.w(TAG, message) }
+    }
+
+    private fun failResolve(message: String) {
+        _state.update {
+            it.copy(resolving = false, resolvingEpisode = null, resolveError = message)
         }
     }
 
@@ -262,6 +376,12 @@ class ShowDetailViewModel(private val api: OneShowsApi, private val kind: MediaK
 
     fun consumeResolved() {
         _state.update { it.copy(resolved = null) }
+    }
+
+    private companion object {
+        const val TAG = "ShowDetail"
+        const val STAGGER_MS = 200L
+        const val RACE_TIMEOUT_MS = 30_000L
     }
 }
 

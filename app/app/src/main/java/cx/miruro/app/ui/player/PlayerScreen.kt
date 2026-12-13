@@ -37,11 +37,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.Tracks
 import cx.miruro.app.data.AutoSkipStore
 import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.PlaybackPrefsStore
 import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.StyleStore
+import cx.miruro.app.data.embed.MirrorRankStore
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.windowAt
@@ -95,8 +97,14 @@ fun PlayerScreen(
         controller.attach()
         PlaybackDiagnostics.attach(controller.player)
         controller.onPlaybackFailure = {
-            // A cached embed URL that gets refused is stale: ask the mirror again next time.
-            direct?.let { ResolvedPlaybackCache.remove(it.cacheKey) }
+            // A refused source is demoted, not dropped: the rest of the entry can still play, and a
+            // transient blip must not force a full re-resolve.
+            direct?.let { request ->
+                val failed = vm.state.value.stream?.provider ?: request.stream.provider
+                ResolvedPlaybackCache.demote(request.cacheKey, failed)?.origin?.let { origin ->
+                    if (origin.isNotBlank()) MirrorRankStore.markFailure(origin)
+                }
+            }
             vm.nextOptionOnFailure()
         }
         controller.onPlaybackEnded = {
@@ -117,13 +125,19 @@ fun PlayerScreen(
     }
 
     var openedEpisode by remember { mutableIntStateOf(state.episode) }
-    LaunchedEffect(state.stream, state.startPositionMs, state.episode) {
+    // Subtitles can arrive after the first open; keying the open on the stream identity keeps the
+    // late-subtitle re-open from also being treated as a new source.
+    var openedSubtitles by remember { mutableStateOf(state.stream?.subtitles.orEmpty()) }
+    var restoreSource by remember { mutableStateOf<RestoreSource?>(null) }
+    val streamKey = state.stream?.let { "${it.url}|${it.provider}" }
+    LaunchedEffect(streamKey, state.startPositionMs, state.episode) {
         val stream = state.stream ?: return@LaunchedEffect
         // A fresh stream retires whatever the previous episode was counting down to.
         upNextSeconds = null
         chrome.selectedText = null
         val newEpisode = state.episode != openedEpisode
         openedEpisode = state.episode
+        openedSubtitles = stream.subtitles
         controller.open(
             stream,
             state.startPositionMs,
@@ -131,6 +145,46 @@ fun PlayerScreen(
             resetSpeed = newEpisode
         )
         chrome.visible = true
+    }
+
+    // The race publishes the stream first and lets subtitles arrive later. Re-open the same source
+    // at the current position so DefaultMediaSourceFactory can attach the new tracks.
+    LaunchedEffect(state.subtitleRevision) {
+        if (direct == null || state.subtitleRevision == 0) return@LaunchedEffect
+        val stream = state.stream ?: return@LaunchedEffect
+        if (stream.subtitles == openedSubtitles) return@LaunchedEffect
+        openedSubtitles = stream.subtitles
+        val source = RestoreSource(chrome.selectedAudio, chrome.selectedText)
+        restoreSource = source
+        val restore =
+            TrackRestore(
+                audio = trackChoice(source.audio, controller.audioGroups),
+                text = trackChoice(source.text, controller.textGroups),
+                audioStillWanted = { chrome.selectedAudio == source.audio },
+                textStillWanted = { chrome.selectedText == source.text }
+            )
+        val wasPlaying = controller.player.playWhenReady
+        controller.open(
+            stream,
+            controller.player.currentPosition,
+            state.mediaMetadata(animeTitle, direct.caption),
+            resetSpeed = false,
+            restore = restore
+        )
+        controller.player.playWhenReady = wasPlaying
+        chrome.visible = true
+    }
+
+    // The rebuilt source may use a different track group id; show the selection that really applied.
+    // A manual pick during the rebuffer wins: only sync when chrome still holds the captured choice.
+    LaunchedEffect(controller.restoredAudio, controller.restoredText) {
+        val source = restoreSource ?: return@LaunchedEffect
+        if (chrome.selectedAudio == source.audio) {
+            controller.restoredAudio?.let { chrome.selectedAudio = it }
+        }
+        if (chrome.selectedText == source.text) {
+            controller.restoredText?.let { chrome.selectedText = it }
+        }
     }
 
     LaunchedEffect(state.loading) {
@@ -466,4 +520,22 @@ private fun PlayerUiState.mediaMetadata(
         .setArtist(stream?.provider?.let { "Mieru · $it" } ?: "Mieru")
         .setArtworkUri(artworkUrl?.let { android.net.Uri.parse(it) })
         .build()
+}
+
+/** The sheet selections captured before the late re-open. */
+private data class RestoreSource(val audio: Pair<String, Int>?, val text: Pair<String, Int>?)
+
+/** Captures the chosen track's language and label before the media source is rebuilt. */
+private fun trackChoice(selection: Pair<String, Int>?, groups: List<Tracks.Group>): TrackChoice? {
+    val (groupId, trackIndex) = selection ?: return null
+    val format =
+        groups
+            .firstOrNull { it.mediaTrackGroup.id == groupId }
+            ?.let { group -> runCatching { group.getTrackFormat(trackIndex) }.getOrNull() }
+    return TrackChoice(
+        groupId = groupId,
+        language = format?.language,
+        label = format?.label,
+        trackIndex = trackIndex
+    )
 }

@@ -10,7 +10,7 @@ import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.SkipTime
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.StreamPicker
-import cx.miruro.app.data.embed.EmbedResolver
+import cx.miruro.app.data.embed.MirrorResolver
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.embed.SourceStream
@@ -31,6 +31,8 @@ data class PlayerUiState(
     val selected: Int = 0,
     val startPositionMs: Long = 0L,
     val artworkUrl: String? = null,
+    /** Bumped when subtitles arrive after playback started, so the screen can re-attach them. */
+    val subtitleRevision: Int = 0,
     val loading: Boolean = true,
     val error: String? = null
 ) {
@@ -69,6 +71,7 @@ class PlayerViewModel(
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private var cover: String? = null
+    private val mirrors by lazy { MirrorResolver() }
 
     init {
         if (direct == null) {
@@ -83,6 +86,23 @@ class PlayerViewModel(
                 }
             }
             load(startEpisode)
+        } else {
+            viewModelScope.launch {
+                ResolvedPlaybackCache.revision.collect {
+                    val tracks = ResolvedPlaybackCache.get(direct.cacheKey)?.subtitles.orEmpty()
+                    if (tracks.isEmpty()) return@collect
+                    if (tracks == _state.value.stream?.subtitles) return@collect
+                    _state.update { current ->
+                        current.copy(
+                            options =
+                                current.options.map { option ->
+                                    option.copy(stream = option.stream.copy(subtitles = tracks))
+                                },
+                            subtitleRevision = current.subtitleRevision + 1
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -178,19 +198,25 @@ class PlayerViewModel(
         if (request.alternates.isEmpty()) return
 
         viewModelScope.launch {
-            val resolver = EmbedResolver()
             // Bounded: a long mirror list is not worth a minute of background page loads.
             for (mirror in request.alternates.take(MAX_BACKGROUND_SOURCES)) {
                 if (_state.value.options.any { it.label == mirror.label }) continue
-                val stream = resolver.resolve(context, mirror.url, mirror.label) ?: continue
+                val stream = mirrors.sources(context, mirror.url, mirror.label).firstOrNull()
+                    ?: continue
                 ResolvedPlaybackCache.addSource(
                     request.cacheKey,
-                    SourceStream(mirror.label, stream)
+                    SourceStream(stream.provider, stream, origin = mirror.url)
                 )
+                val subtitles = ResolvedPlaybackCache.get(request.cacheKey)?.subtitles.orEmpty()
                 _state.update {
                     it.copy(
                         options =
-                            it.options + StreamOption("embed", mirror.label, stream.asStream())
+                            it.options +
+                                StreamOption(
+                                    "embed",
+                                    stream.provider,
+                                    stream.asStream(subtitles)
+                                )
                     )
                 }
             }

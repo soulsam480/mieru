@@ -16,8 +16,10 @@ import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 
 /** A playlist the embed page asked for, plus the headers it sent to get it. */
+@Serializable
 data class ResolvedEmbed(
     val url: String,
     val headers: Map<String, String>,

@@ -1,0 +1,268 @@
+package cx.miruro.app.data.embed
+
+import android.util.Log
+import cx.miruro.app.data.Http
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+
+/** One decrypted playlist, named by the server that published it in the API response. */
+internal data class VidrockStream(
+    val server: String,
+    val language: String,
+    val type: String,
+    val url: String
+)
+
+/**
+ * Reads vidrock's provider JSON directly. The JSON holds AES-GCM encrypted playlist URLs; the key
+ * sits in the site bundle and changes when the site deploys, so it is extracted once per run and
+ * re-extracted when a decrypt fails. No WebView, cookies or special headers are involved.
+ */
+internal object VidrockResolver {
+
+    private val client =
+        OkHttpClient.Builder()
+            .connectTimeout(CONNECT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(READ_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(CALL_SECONDS, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile private var cachedKey: ByteArray? = null
+
+    fun supports(embedUrl: String): Boolean {
+        val host = hostOf(embedUrl) ?: return false
+        return host == "vidrock.to" || host == "vidrock.net"
+    }
+
+    /** The API path the embed URL maps to, or null when it is not a vidrock page shape. */
+    fun apiPath(embedUrl: String): String? {
+        val segments = runCatching { embedUrl.toHttpUrl().pathSegments }
+            .getOrNull()
+            ?.filter { it.isNotBlank() }
+            ?: return null
+        return when {
+            segments.size >= 4 && segments[0] == "tv" ->
+                "/api/tv/${segments[1]}/${segments[2]}/${segments[3]}"
+
+            segments.size >= 2 && segments[0] == "movie" -> "/api/movie/${segments[1]}"
+
+            else -> null
+        }
+    }
+
+    suspend fun resolve(embedUrl: String): List<VidrockStream> = withContext(Dispatchers.IO) {
+        val apiUrl = apiUrlFor(embedUrl)
+        if (apiUrl == null) {
+            log("route missing host=${hostOf(embedUrl)}")
+            return@withContext emptyList()
+        }
+        val payload = fetchProviders(apiUrl)
+        if (payload == null) {
+            log("api failed host=${apiUrl.host}")
+            return@withContext emptyList()
+        }
+        // Bad ids answer 200 with every url empty. That is a miss, not an error.
+        val encrypted = payload.entries.filter { it.value.url.isNotBlank() }
+        log("api host=${apiUrl.host} providers=${payload.size} encrypted=${encrypted.size}")
+        if (encrypted.isEmpty()) return@withContext emptyList()
+
+        val sample = encrypted.first().value.url
+        var key = cachedKey
+        if (key != null) {
+            log("key=cache bits=${key.size * 8}")
+        } else {
+            key = extractKey(embedUrl, sample, bruteOnly = false)
+            if (key == null) {
+                log("key=missing host=${hostOf(embedUrl)}")
+                return@withContext emptyList()
+            }
+        }
+        cachedKey = key
+
+        var streams = decryptAll(encrypted, key)
+        log("decrypted=${streams.size}/${encrypted.size} bits=${key.size * 8}")
+        if (streams.isEmpty()) {
+            // A deploy rotated the key, so the cached one is stale.
+            log("rotation key rejected, re-extracting")
+            cachedKey = null
+            key = extractKey(embedUrl, sample, bruteOnly = true)
+            if (key == null) {
+                log("rotation recovery failed")
+                return@withContext emptyList()
+            }
+            cachedKey = key
+            streams = decryptAll(encrypted, key)
+            log("rotation recovered=${streams.size}/${encrypted.size}")
+        }
+        streams
+    }
+
+    private fun apiUrlFor(embedUrl: String): HttpUrl? {
+        val embed = runCatching { embedUrl.toHttpUrl() }.getOrNull() ?: return null
+        val path = apiPath(embedUrl) ?: return null
+        return embed.newBuilder().encodedPath(path).query(null).fragment(null).build()
+    }
+
+    private suspend fun fetchProviders(apiUrl: HttpUrl): Map<String, VidrockProvider>? {
+        val alternate = if (apiUrl.host == "vidrock.net") "vidrock.to" else "vidrock.net"
+        for (host in listOf(apiUrl.host, alternate)) {
+            val body = fetchText(apiUrl.newBuilder().host(host).build()) ?: continue
+            val parsed =
+                runCatching { json.decodeFromString<Map<String, VidrockProvider>>(body) }
+                    .getOrNull()
+                    ?: continue
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return null
+    }
+
+    private fun decryptAll(
+        entries: List<Map.Entry<String, VidrockProvider>>,
+        key: ByteArray
+    ): List<VidrockStream> = entries.mapNotNull { (server, provider) ->
+        runCatching { VidrockCrypto.decrypt(provider.url, key) }
+            .getOrNull()
+            ?.takeIf { it.startsWith("http") }
+            ?.let { VidrockStream(server, provider.language, provider.type, it) }
+    }
+
+    private suspend fun extractKey(
+        embedUrl: String,
+        sample: String,
+        bruteOnly: Boolean
+    ): ByteArray? {
+        val page = fetch(embedUrl.toHttpUrl()) ?: run {
+            log("page failed host=${hostOf(embedUrl)}")
+            return null
+        }
+        val bundlePath = BUNDLE.find(page.text)?.value ?: run {
+            log("bundle missing host=${page.url.host}")
+            return null
+        }
+        // The bundle must come from the host the page finally landed on: vidrock.net redirects to
+        // vidrock.to, and the relative asset path belongs to the redirect target.
+        val bundleUrl = page.url.newBuilder().encodedPath(
+            bundlePath
+        ).query(null).fragment(null).build()
+        val bundle = fetchText(bundleUrl) ?: run {
+            log("bundle failed host=${bundleUrl.host}")
+            return null
+        }
+
+        if (!bruteOnly) {
+            VidrockKeyParser.findKey(bundle)?.let { key ->
+                log("key=structural host=${bundleUrl.host} bits=${key.size * 8}")
+                return key
+            }
+        }
+
+        val candidates = VidrockKeyParser.candidates(bundle)
+        log("key=brute host=${bundleUrl.host} candidates=${candidates.size}")
+        return candidates.firstOrNull { candidate ->
+            runCatching { VidrockCrypto.decrypt(sample, candidate) }.isSuccess
+        }?.also { key -> log("key=brute bits=${key.size * 8}") }
+    }
+
+    private suspend fun fetchText(url: HttpUrl): String? = fetch(url)?.text
+
+    private suspend fun fetch(url: HttpUrl): Fetched? =
+        suspendCancellableCoroutine { continuation ->
+            val call =
+                try {
+                    client.newCall(
+                        Request.Builder()
+                            .url(url)
+                            .get()
+                            .header("User-Agent", Http.UA)
+                            .header("Accept", "*/*")
+                            .build()
+                    )
+                } catch (_: Exception) {
+                    if (continuation.isActive) continuation.resume(null)
+                    return@suspendCancellableCoroutine
+                }
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val fetched =
+                            runCatching {
+                                response.use { result ->
+                                    if (!result.isSuccessful) {
+                                        null
+                                    } else {
+                                        Fetched(result.request.url, result.body.string())
+                                    }
+                                }
+                            }
+                                .getOrNull()
+                        if (continuation.isActive) continuation.resume(fetched)
+                    }
+                }
+            )
+        }
+
+    private fun hostOf(url: String): String? =
+        runCatching { url.toHttpUrl().host.removePrefix("www.") }.getOrNull()
+
+    /** Local unit tests have no Android logger; logging must never affect resolving. */
+    private fun log(message: String) {
+        runCatching { Log.d(TAG, message) }
+    }
+
+    private data class Fetched(val url: HttpUrl, val text: String)
+
+    @Serializable
+    private data class VidrockProvider(
+        val url: String = "",
+        val language: String = "",
+        val type: String = ""
+    )
+
+    private val BUNDLE = Regex("/assets/index-[A-Za-z0-9_-]+\\.js")
+    private const val TAG = "VidrockResolver"
+    private const val CONNECT_SECONDS = 10L
+    private const val READ_SECONDS = 20L
+    private const val CALL_SECONDS = 30L
+}
+
+/** AES-256-GCM over the base64url tokens vidrock returns: 12-byte IV, then ciphertext and tag. */
+internal object VidrockCrypto {
+    private const val IV_BYTES = 12
+    private const val TAG_BITS = 128
+
+    fun decrypt(token: String, key: ByteArray): String {
+        val raw = VidrockKeyParser.base64Url(token)
+        require(raw.size >= IV_BYTES + TAG_BITS / 8) { "ciphertext too short" }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            SecretKeySpec(key, "AES"),
+            GCMParameterSpec(TAG_BITS, raw, 0, IV_BYTES)
+        )
+        return cipher.doFinal(raw, IV_BYTES, raw.size - IV_BYTES).decodeToString()
+    }
+}
