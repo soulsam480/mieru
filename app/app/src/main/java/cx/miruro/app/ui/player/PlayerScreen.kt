@@ -37,6 +37,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.Tracks
 import cx.miruro.app.data.AutoSkipStore
 import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.PlaybackPrefsStore
@@ -152,15 +153,27 @@ fun PlayerScreen(
         val stream = state.stream ?: return@LaunchedEffect
         if (stream.subtitles == openedSubtitles) return@LaunchedEffect
         openedSubtitles = stream.subtitles
+        val restore =
+            TrackRestore(
+                audio = trackChoice(chrome.selectedAudio, controller.audioGroups),
+                text = trackChoice(chrome.selectedText, controller.textGroups)
+            )
         val wasPlaying = controller.player.playWhenReady
         controller.open(
             stream,
             controller.player.currentPosition,
-            state.mediaMetadata(animeTitle, direct?.caption),
-            resetSpeed = false
+            state.mediaMetadata(animeTitle, direct.caption),
+            resetSpeed = false,
+            restore = restore
         )
         controller.player.playWhenReady = wasPlaying
         chrome.visible = true
+    }
+
+    // The rebuilt source may use a different track group id; show the selection that really applied.
+    LaunchedEffect(controller.restoredAudio, controller.restoredText) {
+        controller.restoredAudio?.let { chrome.selectedAudio = it }
+        controller.restoredText?.let { chrome.selectedText = it }
     }
 
     LaunchedEffect(state.loading) {
@@ -496,4 +509,19 @@ private fun PlayerUiState.mediaMetadata(
         .setArtist(stream?.provider?.let { "Mieru · $it" } ?: "Mieru")
         .setArtworkUri(artworkUrl?.let { android.net.Uri.parse(it) })
         .build()
+}
+
+/** Captures the chosen track's language and label before the media source is rebuilt. */
+private fun trackChoice(selection: Pair<String, Int>?, groups: List<Tracks.Group>): TrackChoice? {
+    val (groupId, trackIndex) = selection ?: return null
+    val format =
+        groups
+            .firstOrNull { it.mediaTrackGroup.id == groupId }
+            ?.let { group -> runCatching { group.getTrackFormat(trackIndex) }.getOrNull() }
+    return TrackChoice(
+        groupId = groupId,
+        language = format?.language,
+        label = format?.label,
+        trackIndex = trackIndex
+    )
 }

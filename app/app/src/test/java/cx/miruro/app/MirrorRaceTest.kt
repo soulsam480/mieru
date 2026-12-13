@@ -101,4 +101,46 @@ class MirrorRaceTest {
         assertEquals("fast", result!!.provider.label)
         assertTrue("the reported winner time was after the cap", result.elapsedMs < 800L)
     }
+
+    @Test(timeout = 10_000)
+    fun a_winner_completed_at_the_cap_is_read_back() = runBlocking {
+        val slowCleanupDone = AtomicBoolean(false)
+        // Simulate the cap winning the scheduling race after the winner has already landed: the
+        // injected await returns null, so only the completedDeferred fallback can save the result.
+        val race =
+            MirrorRace(
+                timeoutMs = 800L,
+                staggerMs = 0L,
+                awaitWinner = { winner ->
+                    winner.await()
+                    null
+                }
+            )
+
+        val result =
+            race.first(listOf(provider("fast"), provider("slow"))) { mirror ->
+                when (mirror.label) {
+                    "fast" -> {
+                        delay(100L)
+                        listOf(stream("fast"))
+                    }
+
+                    else -> {
+                        try {
+                            delay(5_000L)
+                            emptyList()
+                        } finally {
+                            withContext(NonCancellable) {
+                                delay(1_200L)
+                                slowCleanupDone.set(true)
+                            }
+                        }
+                    }
+                }
+            }
+
+        assertNotNull("the completed winner was not read back", result)
+        assertEquals("fast", result!!.provider.label)
+        assertTrue("the loser cleanup did not run", slowCleanupDone.get())
+    }
 }

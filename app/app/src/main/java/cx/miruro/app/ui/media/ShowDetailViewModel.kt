@@ -262,15 +262,11 @@ class ShowDetailViewModel(
                 mirrors.sources(context, provider.url, provider.label)
             }
             if (outcome == null) {
-                Log.w(
-                    TAG,
-                    "no mirror won after ${System.currentTimeMillis() - startedAt}ms"
-                )
+                logW("no mirror won after ${System.currentTimeMillis() - startedAt}ms")
                 failResolve("No mirror returned a playlist")
                 return
             }
-            Log.d(
-                TAG,
+            logD(
                 "winner=${outcome.provider.label} +${System.currentTimeMillis() - startedAt}ms " +
                     "from tap (race ${outcome.elapsedMs}ms)"
             )
@@ -339,6 +335,15 @@ class ShowDetailViewModel(
                 resolveError = null
             )
         }
+    }
+
+    /** Local unit tests have no Android logger; logging must never affect a resolve. */
+    private fun logD(message: String) {
+        runCatching { Log.d(TAG, message) }
+    }
+
+    private fun logW(message: String) {
+        runCatching { Log.w(TAG, message) }
     }
 
     private fun failResolve(message: String) {

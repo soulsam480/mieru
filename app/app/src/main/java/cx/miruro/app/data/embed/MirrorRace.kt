@@ -4,6 +4,7 @@ import cx.miruro.app.data.oneshows.EmbedProvider
 import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
@@ -15,14 +16,21 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Runs several mirror resolves at once and returns the first healthy one. The winner cancels every
- * other job, so a slow loser cannot keep the caller waiting; the cap only ends a race with no
- * winner yet. A winner that lands just before the cap is still returned.
+ * Runs several mirror resolves at once and returns the first healthy one. Once a winner lands, the
+ * other jobs are cancelled and the race returns. Cooperative losers (the real HTTP and WebView
+ * resolvers) cancel promptly; a loser with non-cancellable cleanup can still delay the return. The
+ * cap only ends a race with no winner, and a winner completed at the cap boundary is read back
+ * instead of discarded.
+ *
+ * [awaitWinner] is injectable so the cap-boundary branch can be tested without a timing race.
  */
 internal class MirrorRace(
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     private val staggerMs: Long = DEFAULT_STAGGER_MS,
-    private val maxConcurrent: Int = DEFAULT_MAX_CONCURRENT
+    private val maxConcurrent: Int = DEFAULT_MAX_CONCURRENT,
+    private val awaitWinner: suspend (Deferred<Outcome?>) -> Outcome? = { winner ->
+        withTimeoutOrNull(timeoutMs) { winner.await() }
+    }
 ) {
     internal data class Outcome(
         val provider: EmbedProvider,
@@ -80,8 +88,7 @@ internal class MirrorRace(
         }
 
         val outcome =
-            withTimeoutOrNull(timeoutMs) { winner.await() }
-                ?: if (winner.isCompleted) winner.getCompleted() else null
+            awaitWinner(winner) ?: if (winner.isCompleted) winner.getCompleted() else null
         coroutineContext.cancelChildren()
         outcome
     }

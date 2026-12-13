@@ -5,6 +5,7 @@ import cx.miruro.app.data.embed.StreamHealthCheck
 import cx.miruro.app.data.embed.VidrockCrypto
 import cx.miruro.app.data.embed.VidrockKeyParser
 import cx.miruro.app.data.embed.VidrockResolver
+import cx.miruro.app.data.embed.VidrockStream
 import java.security.GeneralSecurityException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -134,7 +135,7 @@ class VidrockLiveTest {
     fun resolves_real_tv_and_movie_pages_to_healthy_playlists() = runBlocking {
         val health = StreamHealthCheck()
 
-        val tv = VidrockResolver.resolve("https://vidrock.to/tv/303745/1/1")
+        val tv = resolveWithRetry("https://vidrock.to/tv/303745/1/1")
         assertTrue("tv: no decrypted streams (key or API shape changed)", tv.isNotEmpty())
         assertTrue("tv: a stream was not an http url", tv.all { it.url.startsWith("http") })
         val tvHealthy = health.healthy(tv.map { ResolvedEmbed(it.url, emptyMap(), it.server) })
@@ -143,7 +144,7 @@ class VidrockLiveTest {
             tvHealthy.isNotEmpty()
         )
 
-        val movie = VidrockResolver.resolve("https://vidrock.to/movie/155")
+        val movie = resolveWithRetry("https://vidrock.to/movie/155")
         assertTrue("movie: no decrypted streams (movie route changed?)", movie.isNotEmpty())
         val movieHealthy = health.healthy(
             movie.map {
@@ -154,5 +155,15 @@ class VidrockLiveTest {
             "movie: none of ${movie.map { it.url }} answered as a playlist",
             movieHealthy.isNotEmpty()
         )
+    }
+
+    /**
+     * One retry for a slow-but-working site. A genuine key or API break fails both attempts, so the
+     * assertions still go red; a site that answers after the resolver's 30 s call timeout passes.
+     */
+    private suspend fun resolveWithRetry(embedUrl: String): List<VidrockStream> {
+        val first = VidrockResolver.resolve(embedUrl)
+        if (first.isNotEmpty()) return first
+        return VidrockResolver.resolve(embedUrl)
     }
 }

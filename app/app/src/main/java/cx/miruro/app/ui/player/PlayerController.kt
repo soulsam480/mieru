@@ -16,6 +16,17 @@ import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import cx.miruro.app.data.ResolvedStream
 
+/** A selected track, described well enough to find it again in a rebuilt media source. */
+internal data class TrackChoice(
+    val groupId: String,
+    val language: String?,
+    val label: String?,
+    val trackIndex: Int
+)
+
+/** Tracks to restore after [PlayerController.open] rebuilds the media source. */
+internal data class TrackRestore(val audio: TrackChoice?, val text: TrackChoice?)
+
 /**
  * Owns the ExoPlayer instance and publishes the small slice of playback state the UI needs.
  * The composable never talks to ExoPlayer directly.
@@ -44,6 +55,12 @@ internal class PlayerController(context: Context) {
         private set
     var audioGroups by mutableStateOf<List<Tracks.Group>>(emptyList())
         private set
+
+    /** The group/index the last late re-open restored, so the sheet can show the real selection. */
+    var restoredAudio by mutableStateOf<Pair<String, Int>?>(null)
+        private set
+    var restoredText by mutableStateOf<Pair<String, Int>?>(null)
+        private set
     var lastError by mutableStateOf<String?>(null)
         private set
     var videoAspectRatio by mutableStateOf(16f / 9f)
@@ -66,6 +83,8 @@ internal class PlayerController(context: Context) {
     var onPlaybackEnded: () -> Unit = {}
 
     private var selectedSpeed by mutableFloatStateOf(NORMAL_SPEED)
+    private var pendingRestore: TrackRestore? = null
+    private var applyingRestore = false
 
     private val listener =
         object : Player.Listener {
@@ -94,6 +113,7 @@ internal class PlayerController(context: Context) {
                 videoGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
                 textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
                 audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+                applyPendingRestore()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -119,9 +139,13 @@ internal class PlayerController(context: Context) {
         stream: ResolvedStream,
         startAtMs: Long,
         metadata: MediaMetadata? = null,
-        resetSpeed: Boolean = true
+        resetSpeed: Boolean = true,
+        /** Used only by the late-subtitle re-open; a normal open clears any pending restore. */
+        restore: TrackRestore? = null
     ) {
         lastError = null
+        restoredAudio = null
+        restoredText = null
         // A new episode starts at normal speed; swapping the source of the same episode does not.
         if (resetSpeed) {
             isSpeedBoosted = false
@@ -136,6 +160,7 @@ internal class PlayerController(context: Context) {
                 .setSelectUndeterminedTextLanguage(true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .build()
+        pendingRestore = restore
         player.prepare()
         if (startAtMs > MIN_RESUME_MS) {
             player.seekTo(startAtMs)
@@ -212,6 +237,61 @@ internal class PlayerController(context: Context) {
                     TrackSelectionOverride(group.mediaTrackGroup, trackIndex)
                 )
                 .build()
+    }
+
+    /**
+     * A late re-open builds a new media source, so overrides set on the old [Tracks.Group] no
+     * longer apply. Apply the saved choices once the new source publishes its tracks.
+     */
+    private fun applyPendingRestore() {
+        if (applyingRestore) return
+        val pending = pendingRestore ?: return
+        applyingRestore = true
+        try {
+            val audio = pending.audio?.let { findTrack(audioGroups, it) }
+            val text = pending.text?.let { findTrack(textGroups, it) }
+            if (audio != null) {
+                useAudioGroup(audio.first, audio.second)
+                restoredAudio = audio.first.mediaTrackGroup.id to audio.second
+            }
+            if (text != null) {
+                useTextGroup(text.first, text.second)
+                restoredText = text.first.mediaTrackGroup.id to text.second
+            }
+            if ((pending.audio == null || audio != null) &&
+                (pending.text == null || text != null)
+            ) {
+                pendingRestore = null
+            }
+        } finally {
+            applyingRestore = false
+        }
+    }
+
+    /** Group id first, then language and label; the rebuilt source may use different ids. */
+    private fun findTrack(
+        groups: List<Tracks.Group>,
+        choice: TrackChoice
+    ): Pair<Tracks.Group, Int>? {
+        groups.firstOrNull { it.mediaTrackGroup.id == choice.groupId }?.let { group ->
+            if (choice.trackIndex in 0 until group.length) {
+                val format = group.getTrackFormat(choice.trackIndex)
+                if (choice.language == null || format.language.equals(choice.language, true)) {
+                    return group to choice.trackIndex
+                }
+            }
+        }
+        for (group in groups) {
+            for (index in 0 until group.length) {
+                val format = group.getTrackFormat(index)
+                if (format.language.equals(choice.language, ignoreCase = true) &&
+                    (choice.label == null || format.label == choice.label)
+                ) {
+                    return group to index
+                }
+            }
+        }
+        return null
     }
 
     fun clearError() {

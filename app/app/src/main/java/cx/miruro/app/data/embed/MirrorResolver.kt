@@ -28,7 +28,7 @@ class MirrorResolver(
     ): List<ResolvedEmbed> {
         val mirror = hostOf(embedUrl)
         val direct = VidrockResolver.supports(embedUrl)
-        Log.d(TAG, "mirror=$mirror choice=${if (direct) "direct" else "web"}")
+        logD("mirror=$mirror choice=${if (direct) "direct" else "web"}")
 
         var candidates = if (direct) {
             directSources(
@@ -42,13 +42,13 @@ class MirrorResolver(
 
         // Direct can return nothing or only dead hosts. The embed page is still worth a try.
         if (healthy.isEmpty() && direct) {
-            Log.w(TAG, "mirror=$mirror direct produced no healthy playlist, falling back to web")
+            logW("mirror=$mirror direct produced no healthy playlist, falling back to web")
             candidates = webSources(context, embedUrl, label)
             healthy = healthCheck(mirror, candidates)
         }
 
         if (healthy.isEmpty()) {
-            Log.w(TAG, "mirror=$mirror resolved nothing")
+            logW("mirror=$mirror resolved nothing")
             MirrorRankStore.markFailure(embedUrl)
             return emptyList()
         }
@@ -72,7 +72,7 @@ class MirrorResolver(
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (error: Exception) {
-        Log.w(TAG, "mirror=${hostOf(embedUrl)} direct failed", error)
+        logW("mirror=${hostOf(embedUrl)} direct failed", error)
         emptyList()
     }
 
@@ -85,7 +85,7 @@ class MirrorResolver(
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (error: Exception) {
-        Log.w(TAG, "mirror=${hostOf(embedUrl)} web failed", error)
+        logW("mirror=${hostOf(embedUrl)} web failed", error)
         emptyList()
     }
 
@@ -100,12 +100,11 @@ class MirrorResolver(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (error: Exception) {
-                Log.w(TAG, "mirror=$mirror health check failed", error)
+                logW("mirror=$mirror health check failed", error)
                 emptyList()
             }
         val dead = candidates.filterNot { candidate -> healthy.any { it.url == candidate.url } }
-        Log.d(
-            TAG,
+        logD(
             "mirror=$mirror health=${healthy.size}/${candidates.size}" +
                 if (dead.isEmpty()) "" else " dead=${dead.joinToString(",") { hostOf(it.url) }}"
         )
@@ -114,6 +113,17 @@ class MirrorResolver(
 
     private fun hostOf(url: String): String =
         url.substringAfter("//").substringBefore('/').ifBlank { url }
+
+    /** Local unit tests have no Android logger; logging must never affect a resolve. */
+    private fun logD(message: String) {
+        runCatching { Log.d(TAG, message) }
+    }
+
+    private fun logW(message: String, error: Throwable? = null) {
+        runCatching {
+            if (error == null) Log.w(TAG, message) else Log.w(TAG, message, error)
+        }
+    }
 
     private companion object {
         const val TAG = "MirrorResolver"
