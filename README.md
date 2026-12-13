@@ -50,8 +50,8 @@ watch progress.
 
 **Player** (one screen for anime, TV and movies)
 - HLS and mp4 mirrors through ExoPlayer, automatic quality
-- Vidrock mirrors resolve over the site's JSON API instead of a WebView, and every playlist is
-  range-checked before it reaches the player; dead hosts are skipped
+- Vidrock mirrors resolve over the site's JSON API instead of a WebView, and every embed playlist
+  is range-checked before it reaches the player; dead hosts are skipped
 - `Source` sheet lists every mirror that resolved a playlist; the remaining mirrors are resolved in
   the background and appended as they succeed, and playback falls back automatically when one dies
 - Subtitles: the embed's own tracks, plus `.srt` tracks side-loaded from OpenSubtitles, picked by

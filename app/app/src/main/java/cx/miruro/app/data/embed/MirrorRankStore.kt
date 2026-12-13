@@ -12,12 +12,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 object MirrorRankStore {
 
     @Serializable
-    private data class HostRank(
-        val successes: Int = 0,
-        val failures: Int = 0,
-        val lastSuccessAt: Long = 0L,
-        val lastFailureAt: Long = 0L
-    )
+    private data class HostRank(val lastSuccessAt: Long = 0L, val lastFailureAt: Long = 0L)
 
     @Serializable
     private data class StoredRanks(val hosts: Map<String, HostRank> = emptyMap())
@@ -66,9 +61,9 @@ object MirrorRankStore {
             val previous = hosts[host] ?: HostRank()
             hosts[host] =
                 if (success) {
-                    previous.copy(successes = previous.successes + 1, lastSuccessAt = now)
+                    previous.copy(lastSuccessAt = now)
                 } else {
-                    previous.copy(failures = previous.failures + 1, lastFailureAt = now)
+                    previous.copy(lastFailureAt = now)
                 }
             while (hosts.size > MAX_HOSTS) {
                 val oldest =

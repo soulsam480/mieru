@@ -124,19 +124,42 @@ fun PlayerScreen(
     }
 
     var openedEpisode by remember { mutableIntStateOf(state.episode) }
-    LaunchedEffect(state.stream, state.startPositionMs, state.episode) {
+    // Subtitles can arrive after the first open; keying the open on the stream identity keeps the
+    // late-subtitle re-open from also being treated as a new source.
+    var openedSubtitles by remember { mutableStateOf(state.stream?.subtitles.orEmpty()) }
+    val streamKey = state.stream?.let { "${it.url}|${it.provider}" }
+    LaunchedEffect(streamKey, state.startPositionMs, state.episode) {
         val stream = state.stream ?: return@LaunchedEffect
         // A fresh stream retires whatever the previous episode was counting down to.
         upNextSeconds = null
         chrome.selectedText = null
         val newEpisode = state.episode != openedEpisode
         openedEpisode = state.episode
+        openedSubtitles = stream.subtitles
         controller.open(
             stream,
             state.startPositionMs,
             state.mediaMetadata(animeTitle, direct?.caption),
             resetSpeed = newEpisode
         )
+        chrome.visible = true
+    }
+
+    // The race publishes the stream first and lets subtitles arrive later. Re-open the same source
+    // at the current position so DefaultMediaSourceFactory can attach the new tracks.
+    LaunchedEffect(state.subtitleRevision) {
+        if (direct == null || state.subtitleRevision == 0) return@LaunchedEffect
+        val stream = state.stream ?: return@LaunchedEffect
+        if (stream.subtitles == openedSubtitles) return@LaunchedEffect
+        openedSubtitles = stream.subtitles
+        val wasPlaying = controller.player.playWhenReady
+        controller.open(
+            stream,
+            controller.player.currentPosition,
+            state.mediaMetadata(animeTitle, direct?.caption),
+            resetSpeed = false
+        )
+        controller.player.playWhenReady = wasPlaying
         chrome.visible = true
     }
 

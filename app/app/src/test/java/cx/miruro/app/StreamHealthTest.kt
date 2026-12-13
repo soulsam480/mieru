@@ -1,6 +1,7 @@
 package cx.miruro.app
 
 import cx.miruro.app.data.embed.healthyResponse
+import cx.miruro.app.data.embed.isHlsLike
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,7 +16,7 @@ class StreamHealthTest {
                 code = 200,
                 contentType = "application/vnd.apple.mpegurl",
                 prefix = "#EXTM3U\n#EXT-X-VERSION:3",
-                hlsUrl = true
+                hlsLike = true
             )
         )
     }
@@ -27,7 +28,7 @@ class StreamHealthTest {
                 code = 403,
                 contentType = null,
                 prefix = "",
-                hlsUrl = true
+                hlsLike = true
             )
         )
     }
@@ -39,7 +40,7 @@ class StreamHealthTest {
                 code = 200,
                 contentType = "text/html",
                 prefix = "<!doctype html><html>blocked</html>",
-                hlsUrl = true
+                hlsLike = true
             )
         )
     }
@@ -51,7 +52,7 @@ class StreamHealthTest {
                 code = 200,
                 contentType = "application/vnd.apple.mpegurl",
                 prefix = "not a playlist",
-                hlsUrl = false
+                hlsLike = false
             )
         )
     }
@@ -63,7 +64,7 @@ class StreamHealthTest {
                 code = 206,
                 contentType = "video/mp4",
                 prefix = "ftypisom",
-                hlsUrl = false
+                hlsLike = false
             )
         )
     }
@@ -75,7 +76,20 @@ class StreamHealthTest {
                 code = 200,
                 contentType = null,
                 prefix = "\uFEFF  #EXTM3U",
-                hlsUrl = true
+                hlsLike = true
+            )
+        )
+    }
+
+    @Test
+    fun a_master_hls_url_with_an_html_body_is_dead() {
+        assertTrue(isHlsLike("https://cdn.example/master/hls"))
+        assertFalse(
+            healthyResponse(
+                code = 200,
+                contentType = "text/html",
+                prefix = "<!doctype html>blocked",
+                hlsLike = isHlsLike("https://cdn.example/master/hls")
             )
         )
     }

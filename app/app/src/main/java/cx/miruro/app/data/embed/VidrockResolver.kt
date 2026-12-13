@@ -1,18 +1,25 @@
 package cx.miruro.app.data.embed
 
+import android.util.Log
 import cx.miruro.app.data.Http
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 /** One decrypted playlist, named by the server that published it in the API response. */
 internal data class VidrockStream(
@@ -63,25 +70,48 @@ internal object VidrockResolver {
     }
 
     suspend fun resolve(embedUrl: String): List<VidrockStream> = withContext(Dispatchers.IO) {
-        val apiUrl = apiUrlFor(embedUrl) ?: return@withContext emptyList()
-        val payload = fetchProviders(apiUrl) ?: return@withContext emptyList()
+        val apiUrl = apiUrlFor(embedUrl)
+        if (apiUrl == null) {
+            log("route missing host=${hostOf(embedUrl)}")
+            return@withContext emptyList()
+        }
+        val payload = fetchProviders(apiUrl)
+        if (payload == null) {
+            log("api failed host=${apiUrl.host}")
+            return@withContext emptyList()
+        }
         // Bad ids answer 200 with every url empty. That is a miss, not an error.
         val encrypted = payload.entries.filter { it.value.url.isNotBlank() }
+        log("api host=${apiUrl.host} providers=${payload.size} encrypted=${encrypted.size}")
         if (encrypted.isEmpty()) return@withContext emptyList()
 
         val sample = encrypted.first().value.url
-        var key = cachedKey ?: extractKey(embedUrl, sample, bruteOnly = false)
-        if (key == null) return@withContext emptyList()
+        var key = cachedKey
+        if (key != null) {
+            log("key=cache bits=${key.size * 8}")
+        } else {
+            key = extractKey(embedUrl, sample, bruteOnly = false)
+            if (key == null) {
+                log("key=missing host=${hostOf(embedUrl)}")
+                return@withContext emptyList()
+            }
+        }
         cachedKey = key
 
         var streams = decryptAll(encrypted, key)
+        log("decrypted=${streams.size}/${encrypted.size} bits=${key.size * 8}")
         if (streams.isEmpty()) {
             // A deploy rotated the key, so the cached one is stale.
+            log("rotation key rejected, re-extracting")
             cachedKey = null
             key = extractKey(embedUrl, sample, bruteOnly = true)
-                ?: return@withContext emptyList()
+            if (key == null) {
+                log("rotation recovery failed")
+                return@withContext emptyList()
+            }
             cachedKey = key
             streams = decryptAll(encrypted, key)
+            log("rotation recovered=${streams.size}/${encrypted.size}")
         }
         streams
     }
@@ -92,7 +122,7 @@ internal object VidrockResolver {
         return embed.newBuilder().encodedPath(path).query(null).fragment(null).build()
     }
 
-    private fun fetchProviders(apiUrl: HttpUrl): Map<String, VidrockProvider>? {
+    private suspend fun fetchProviders(apiUrl: HttpUrl): Map<String, VidrockProvider>? {
         val alternate = if (apiUrl.host == "vidrock.net") "vidrock.to" else "vidrock.net"
         for (host in listOf(apiUrl.host, alternate)) {
             val body = fetchText(apiUrl.newBuilder().host(host).build()) ?: continue
@@ -115,34 +145,95 @@ internal object VidrockResolver {
             ?.let { VidrockStream(server, provider.language, provider.type, it) }
     }
 
-    private fun extractKey(embedUrl: String, sample: String, bruteOnly: Boolean): ByteArray? {
-        val page = fetchText(embedUrl.toHttpUrl()) ?: return null
-        val bundlePath = BUNDLE.find(page)?.value ?: return null
-        val base = embedUrl.toHttpUrl()
-        val bundleUrl = base.newBuilder().encodedPath(bundlePath).query(null).fragment(null).build()
-        val bundle = fetchText(bundleUrl) ?: return null
-
-        if (!bruteOnly) VidrockKeyParser.findKey(bundle)?.let { return it }
-        return VidrockKeyParser.candidates(bundle).firstOrNull { candidate ->
-            runCatching { VidrockCrypto.decrypt(sample, candidate) }.isSuccess
+    private suspend fun extractKey(
+        embedUrl: String,
+        sample: String,
+        bruteOnly: Boolean
+    ): ByteArray? {
+        val page = fetch(embedUrl.toHttpUrl()) ?: run {
+            log("page failed host=${hostOf(embedUrl)}")
+            return null
         }
+        val bundlePath = BUNDLE.find(page.text)?.value ?: run {
+            log("bundle missing host=${page.url.host}")
+            return null
+        }
+        // The bundle must come from the host the page finally landed on: vidrock.net redirects to
+        // vidrock.to, and the relative asset path belongs to the redirect target.
+        val bundleUrl = page.url.newBuilder().encodedPath(
+            bundlePath
+        ).query(null).fragment(null).build()
+        val bundle = fetchText(bundleUrl) ?: run {
+            log("bundle failed host=${bundleUrl.host}")
+            return null
+        }
+
+        if (!bruteOnly) {
+            VidrockKeyParser.findKey(bundle)?.let { key ->
+                log("key=structural host=${bundleUrl.host} bits=${key.size * 8}")
+                return key
+            }
+        }
+
+        val candidates = VidrockKeyParser.candidates(bundle)
+        log("key=brute host=${bundleUrl.host} candidates=${candidates.size}")
+        return candidates.firstOrNull { candidate ->
+            runCatching { VidrockCrypto.decrypt(sample, candidate) }.isSuccess
+        }?.also { key -> log("key=brute bits=${key.size * 8}") }
     }
 
-    private fun fetchText(url: HttpUrl): String? = runCatching {
-        val request =
-            Request.Builder()
-                .url(url)
-                .get()
-                .header("User-Agent", Http.UA)
-                .header("Accept", "*/*")
-                .build()
-        client.newCall(request).execute().use { response ->
-            if (response.isSuccessful) response.body.string() else null
+    private suspend fun fetchText(url: HttpUrl): String? = fetch(url)?.text
+
+    private suspend fun fetch(url: HttpUrl): Fetched? =
+        suspendCancellableCoroutine { continuation ->
+            val call =
+                try {
+                    client.newCall(
+                        Request.Builder()
+                            .url(url)
+                            .get()
+                            .header("User-Agent", Http.UA)
+                            .header("Accept", "*/*")
+                            .build()
+                    )
+                } catch (_: Exception) {
+                    if (continuation.isActive) continuation.resume(null)
+                    return@suspendCancellableCoroutine
+                }
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val fetched =
+                            runCatching {
+                                response.use { result ->
+                                    if (!result.isSuccessful) {
+                                        null
+                                    } else {
+                                        Fetched(result.request.url, result.body.string())
+                                    }
+                                }
+                            }
+                                .getOrNull()
+                        if (continuation.isActive) continuation.resume(fetched)
+                    }
+                }
+            )
         }
-    }.getOrNull()
 
     private fun hostOf(url: String): String? =
         runCatching { url.toHttpUrl().host.removePrefix("www.") }.getOrNull()
+
+    /** Local unit tests have no Android logger; logging must never affect resolving. */
+    private fun log(message: String) {
+        runCatching { Log.d(TAG, message) }
+    }
+
+    private data class Fetched(val url: HttpUrl, val text: String)
 
     @Serializable
     private data class VidrockProvider(
@@ -152,6 +243,7 @@ internal object VidrockResolver {
     )
 
     private val BUNDLE = Regex("/assets/index-[A-Za-z0-9_-]+\\.js")
+    private const val TAG = "VidrockResolver"
     private const val CONNECT_SECONDS = 10L
     private const val READ_SECONDS = 20L
     private const val CALL_SECONDS = 30L

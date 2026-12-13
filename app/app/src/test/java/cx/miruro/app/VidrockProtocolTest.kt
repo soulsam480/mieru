@@ -75,6 +75,10 @@ class VidrockProtocolTest {
             "/api/movie/155",
             VidrockResolver.apiPath("https://vidrock.net/movie/155")
         )
+        assertEquals(
+            "/api/movie/155",
+            VidrockResolver.apiPath("https://vidrock.to/movie/155/1/1")
+        )
         assertNull(VidrockResolver.apiPath("https://vidrock.to/embed/abc"))
         assertTrue(VidrockResolver.supports("https://vidrock.to/tv/1/1/1"))
         assertFalse(VidrockResolver.supports("https://viduki.net/tv/1/1/1"))

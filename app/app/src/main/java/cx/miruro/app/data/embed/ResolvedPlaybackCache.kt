@@ -2,6 +2,10 @@ package cx.miruro.app.data.embed
 
 import cx.miruro.app.data.Subtitle
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -25,8 +29,10 @@ data class SourceStream(
  * Resolved playlists keyed by what was played. Mirrors sign their URLs and they expire, so entries
  * are dropped after [TTL_MS] and the mirror is asked again.
  *
- * The direct resolver writes from IO, so every access is synchronized. The file is optional: the
- * app attaches one in Application.onCreate, and tests can keep the cache in memory.
+ * Every access is synchronized because this is one process-wide object shared by the detail screen
+ * and the player, while the player also observes [revision] for late subtitles. The lock protects
+ * the map and the file, not a caller's dispatcher. The file is optional: the app attaches one in
+ * Application.onCreate, and tests can keep the cache in memory.
  */
 object ResolvedPlaybackCache {
     @Serializable
@@ -59,6 +65,10 @@ object ResolvedPlaybackCache {
     private var file: File? = null
     private var loaded = false
 
+    /** Bumped whenever an entry changes, so the player can pick up subtitles that arrive late. */
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision.asStateFlow()
+
     fun attach(file: File) = synchronized(lock) {
         this.file = file
         entries.clear()
@@ -72,19 +82,23 @@ object ResolvedPlaybackCache {
         if (now - resolvedAt > TTL_MS) {
             entries.remove(key)
             persist()
+            _revision.update { it + 1 }
             return null
         }
         hit
     }
 
-    fun put(key: Key, hit: Hit, now: Long = System.currentTimeMillis()) = synchronized(lock) {
-        ensureLoaded(now)
-        entries[key] = now to hit
-        while (entries.size > MAX_ENTRIES) {
-            val oldest = entries.entries.minByOrNull { it.value.first } ?: break
-            entries.remove(oldest.key)
+    fun put(key: Key, hit: Hit, now: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            ensureLoaded(now)
+            entries[key] = now to hit
+            while (entries.size > MAX_ENTRIES) {
+                val oldest = entries.entries.minByOrNull { it.value.first } ?: break
+                entries.remove(oldest.key)
+            }
+            persist()
+            _revision.update { it + 1 }
         }
-        persist()
     }
 
     /** Records a playlist the player resolved in the background and retires its mirror. */
@@ -104,6 +118,22 @@ object ResolvedPlaybackCache {
                         }
                 )
             persist()
+            _revision.update { it + 1 }
+        }
+    }
+
+    /**
+     * Subtitles arrive after playback has already started. Updating the entry lets the player pick
+     * them up through [revision] without touching the source list.
+     */
+    fun addSubtitles(key: Key, subtitles: List<Subtitle>, now: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            ensureLoaded(now)
+            val (resolvedAt, hit) = entries[key] ?: return
+            if (hit.subtitles == subtitles) return
+            entries[key] = resolvedAt to hit.copy(subtitles = subtitles)
+            persist()
+            _revision.update { it + 1 }
         }
     }
 
@@ -120,13 +150,17 @@ object ResolvedPlaybackCache {
                 resolvedAt to
                 hit.copy(sources = hit.sources.filterNot { it.label == label } + source)
             persist()
+            _revision.update { it + 1 }
             source
         }
 
     /** Every source in an entry proved dead, so the whole entry is no better than a miss. */
     fun remove(key: Key): Unit = synchronized(lock) {
         ensureLoaded(System.currentTimeMillis())
-        if (entries.remove(key) != null) persist()
+        if (entries.remove(key) != null) {
+            persist()
+            _revision.update { it + 1 }
+        }
     }
 
     private fun ensureLoaded(now: Long) {

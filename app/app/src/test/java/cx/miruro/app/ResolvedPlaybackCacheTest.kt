@@ -126,4 +126,45 @@ class ResolvedPlaybackCacheTest {
         assertEquals(listOf("Nova", "Atlas"), loaded.sources.map { it.label })
         assertTrue("the resolved mirror is still listed as untried", loaded.untried.isEmpty())
     }
+
+    @Test
+    fun an_entry_without_origin_decodes_with_the_default() {
+        val file = tempFile("resolved-playback.json")
+        val now = System.currentTimeMillis()
+        file.writeText(
+            """
+            {"entries":[{"resolvedAt":$now,
+            "key":{"mediaId":"show","kind":"TV","season":1,"episode":1},
+            "hit":{"sources":[{"label":"Nova","stream":
+            {"url":"https://cdn.example/Nova.m3u8","headers":{},"provider":"Nova"}}],
+            "caption":"S1 E1","untried":[],"subtitles":[]}}]}
+            """
+                .trimIndent()
+        )
+
+        ResolvedPlaybackCache.attach(file)
+
+        val loaded = ResolvedPlaybackCache.get(key())!!
+        assertEquals("Nova", loaded.sources.first().label)
+        assertEquals("", loaded.sources.first().origin)
+    }
+
+    @Test
+    fun late_subtitles_update_the_entry_and_bump_the_revision() {
+        val file = tempFile("resolved-playback.json")
+        ResolvedPlaybackCache.attach(file)
+        ResolvedPlaybackCache.put(key(), hit("Nova"))
+        val before = ResolvedPlaybackCache.revision.value
+        val tracks = listOf(Subtitle(language = "eng", file = "https://subs.example/late.vtt"))
+
+        ResolvedPlaybackCache.addSubtitles(key(), tracks)
+
+        assertEquals(tracks, ResolvedPlaybackCache.get(key())!!.subtitles)
+        assertTrue(
+            "the cache did not announce the late subtitles",
+            ResolvedPlaybackCache.revision.value > before
+        )
+        ResolvedPlaybackCache.attach(file)
+        assertEquals(tracks, ResolvedPlaybackCache.get(key())!!.subtitles)
+    }
 }
