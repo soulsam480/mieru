@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -25,7 +26,38 @@ internal data class TrackChoice(
 )
 
 /** Tracks to restore after [PlayerController.open] rebuilds the media source. */
-internal data class TrackRestore(val audio: TrackChoice?, val text: TrackChoice?)
+internal class TrackRestore(
+    val audio: TrackChoice?,
+    val text: TrackChoice?,
+    /** False once the viewer has picked something else during the rebuffer. */
+    val audioStillWanted: () -> Boolean = { true },
+    val textStillWanted: () -> Boolean = { true }
+)
+
+/** What to do with one requested track on a tracks-changed event. */
+internal enum class RestoreDecision {
+    WAIT,
+    APPLY,
+    DROP
+}
+
+/**
+ * One restore choice per tracks event: apply it once when found, drop it when the viewer changed
+ * it, drop it once its track type is available and the choice is not, and wait while that type is
+ * still empty. Dropping an applied choice is what keeps a stale restore from fighting a later
+ * manual selection.
+ */
+internal fun restoreDecision(
+    requested: Boolean,
+    done: Boolean,
+    stillWanted: Boolean,
+    groupsAvailable: Boolean,
+    found: Boolean
+): RestoreDecision {
+    if (done || !requested || !stillWanted) return RestoreDecision.DROP
+    if (found) return RestoreDecision.APPLY
+    return if (groupsAvailable) RestoreDecision.DROP else RestoreDecision.WAIT
+}
 
 /**
  * Owns the ExoPlayer instance and publishes the small slice of playback state the UI needs.
@@ -84,6 +116,8 @@ internal class PlayerController(context: Context) {
 
     private var selectedSpeed by mutableFloatStateOf(NORMAL_SPEED)
     private var pendingRestore: TrackRestore? = null
+    private var pendingAudioDone = true
+    private var pendingTextDone = true
     private var applyingRestore = false
 
     private val listener =
@@ -97,7 +131,11 @@ internal class PlayerController(context: Context) {
                     playbackState == Player.STATE_BUFFERING ||
                     playbackState == Player.STATE_IDLE
                 when (playbackState) {
-                    Player.STATE_READY -> durationMs = player.duration.coerceAtLeast(0L)
+                    Player.STATE_READY -> {
+                        durationMs = player.duration.coerceAtLeast(0L)
+                        clearUnresolvedOnReady()
+                    }
+
                     Player.STATE_ENDED -> onPlaybackEnded()
                 }
             }
@@ -146,6 +184,9 @@ internal class PlayerController(context: Context) {
         lastError = null
         restoredAudio = null
         restoredText = null
+        pendingRestore = restore
+        pendingAudioDone = restore?.audio == null
+        pendingTextDone = restore?.text == null
         // A new episode starts at normal speed; swapping the source of the same episode does not.
         if (resetSpeed) {
             isSpeedBoosted = false
@@ -160,7 +201,6 @@ internal class PlayerController(context: Context) {
                 .setSelectUndeterminedTextLanguage(true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .build()
-        pendingRestore = restore
         player.prepare()
         if (startAtMs > MIN_RESUME_MS) {
             player.seekTo(startAtMs)
@@ -241,31 +281,75 @@ internal class PlayerController(context: Context) {
 
     /**
      * A late re-open builds a new media source, so overrides set on the old [Tracks.Group] no
-     * longer apply. Apply the saved choices once the new source publishes its tracks.
+     * longer apply. Each saved choice is applied at most once, dropped when the viewer picked
+     * something else, and dropped when its track type is available without that choice.
      */
     private fun applyPendingRestore() {
         if (applyingRestore) return
         val pending = pendingRestore ?: return
         applyingRestore = true
         try {
-            val audio = pending.audio?.let { findTrack(audioGroups, it) }
-            val text = pending.text?.let { findTrack(textGroups, it) }
-            if (audio != null) {
-                useAudioGroup(audio.first, audio.second)
-                restoredAudio = audio.first.mediaTrackGroup.id to audio.second
+            if (!pendingAudioDone) {
+                val choice = pending.audio
+                val wanted = choice != null && pending.audioStillWanted()
+                val found = if (wanted) findTrack(audioGroups, choice) else null
+                when (
+                    restoreDecision(
+                        requested = choice != null,
+                        done = pendingAudioDone,
+                        stillWanted = wanted,
+                        groupsAvailable = audioGroups.isNotEmpty(),
+                        found = found != null
+                    )
+                ) {
+                    RestoreDecision.APPLY -> {
+                        useAudioGroup(found!!.first, found.second)
+                        restoredAudio = found.first.mediaTrackGroup.id to found.second
+                        pendingAudioDone = true
+                    }
+
+                    RestoreDecision.DROP -> pendingAudioDone = true
+
+                    RestoreDecision.WAIT -> Unit
+                }
             }
-            if (text != null) {
-                useTextGroup(text.first, text.second)
-                restoredText = text.first.mediaTrackGroup.id to text.second
+            if (!pendingTextDone) {
+                val choice = pending.text
+                val wanted = choice != null && pending.textStillWanted()
+                val found = if (wanted) findTrack(textGroups, choice) else null
+                when (
+                    restoreDecision(
+                        requested = choice != null,
+                        done = pendingTextDone,
+                        stillWanted = wanted,
+                        groupsAvailable = textGroups.isNotEmpty(),
+                        found = found != null
+                    )
+                ) {
+                    RestoreDecision.APPLY -> {
+                        useTextGroup(found!!.first, found.second)
+                        restoredText = found.first.mediaTrackGroup.id to found.second
+                        pendingTextDone = true
+                    }
+
+                    RestoreDecision.DROP -> pendingTextDone = true
+
+                    RestoreDecision.WAIT -> Unit
+                }
             }
-            if ((pending.audio == null || audio != null) &&
-                (pending.text == null || text != null)
-            ) {
-                pendingRestore = null
-            }
+            if (pendingAudioDone && pendingTextDone) pendingRestore = null
         } finally {
             applyingRestore = false
         }
+    }
+
+    /** A ready source with no track of that type will never satisfy the pending choice. */
+    private fun clearUnresolvedOnReady() {
+        if (pendingRestore == null) return
+        if (player.playbackState != Player.STATE_READY) return
+        if (!pendingAudioDone && audioGroups.isEmpty()) pendingAudioDone = true
+        if (!pendingTextDone && textGroups.isEmpty()) pendingTextDone = true
+        if (pendingAudioDone && pendingTextDone) pendingRestore = null
     }
 
     /** Group id first, then language and label; the rebuilt source may use different ids. */
@@ -274,24 +358,35 @@ internal class PlayerController(context: Context) {
         choice: TrackChoice
     ): Pair<Tracks.Group, Int>? {
         groups.firstOrNull { it.mediaTrackGroup.id == choice.groupId }?.let { group ->
-            if (choice.trackIndex in 0 until group.length) {
-                val format = group.getTrackFormat(choice.trackIndex)
-                if (choice.language == null || format.language.equals(choice.language, true)) {
-                    return group to choice.trackIndex
-                }
+            if (choice.trackIndex in 0 until group.length &&
+                trackMatches(group.getTrackFormat(choice.trackIndex), choice)
+            ) {
+                return group to choice.trackIndex
             }
         }
         for (group in groups) {
             for (index in 0 until group.length) {
-                val format = group.getTrackFormat(index)
-                if (format.language.equals(choice.language, ignoreCase = true) &&
-                    (choice.label == null || format.label == choice.label)
-                ) {
+                if (trackMatches(group.getTrackFormat(index), choice)) {
                     return group to index
                 }
             }
         }
         return null
+    }
+
+    /**
+     * A null language has no identity by itself, so it must match by label. A null language and
+     * label cannot be identified and is left to the default track.
+     */
+    private fun trackMatches(format: Format, choice: TrackChoice): Boolean {
+        val languageMatches =
+            choice.language != null && format.language.equals(choice.language, ignoreCase = true)
+        val labelMatches = choice.label != null && format.label == choice.label
+        return if (choice.language == null) {
+            choice.label != null && labelMatches
+        } else {
+            languageMatches && (choice.label == null || labelMatches)
+        }
     }
 
     fun clearError() {

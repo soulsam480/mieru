@@ -128,6 +128,7 @@ fun PlayerScreen(
     // Subtitles can arrive after the first open; keying the open on the stream identity keeps the
     // late-subtitle re-open from also being treated as a new source.
     var openedSubtitles by remember { mutableStateOf(state.stream?.subtitles.orEmpty()) }
+    var restoreSource by remember { mutableStateOf<RestoreSource?>(null) }
     val streamKey = state.stream?.let { "${it.url}|${it.provider}" }
     LaunchedEffect(streamKey, state.startPositionMs, state.episode) {
         val stream = state.stream ?: return@LaunchedEffect
@@ -153,10 +154,14 @@ fun PlayerScreen(
         val stream = state.stream ?: return@LaunchedEffect
         if (stream.subtitles == openedSubtitles) return@LaunchedEffect
         openedSubtitles = stream.subtitles
+        val source = RestoreSource(chrome.selectedAudio, chrome.selectedText)
+        restoreSource = source
         val restore =
             TrackRestore(
-                audio = trackChoice(chrome.selectedAudio, controller.audioGroups),
-                text = trackChoice(chrome.selectedText, controller.textGroups)
+                audio = trackChoice(source.audio, controller.audioGroups),
+                text = trackChoice(source.text, controller.textGroups),
+                audioStillWanted = { chrome.selectedAudio == source.audio },
+                textStillWanted = { chrome.selectedText == source.text }
             )
         val wasPlaying = controller.player.playWhenReady
         controller.open(
@@ -171,9 +176,15 @@ fun PlayerScreen(
     }
 
     // The rebuilt source may use a different track group id; show the selection that really applied.
+    // A manual pick during the rebuffer wins: only sync when chrome still holds the captured choice.
     LaunchedEffect(controller.restoredAudio, controller.restoredText) {
-        controller.restoredAudio?.let { chrome.selectedAudio = it }
-        controller.restoredText?.let { chrome.selectedText = it }
+        val source = restoreSource ?: return@LaunchedEffect
+        if (chrome.selectedAudio == source.audio) {
+            controller.restoredAudio?.let { chrome.selectedAudio = it }
+        }
+        if (chrome.selectedText == source.text) {
+            controller.restoredText?.let { chrome.selectedText = it }
+        }
     }
 
     LaunchedEffect(state.loading) {
@@ -510,6 +521,9 @@ private fun PlayerUiState.mediaMetadata(
         .setArtworkUri(artworkUrl?.let { android.net.Uri.parse(it) })
         .build()
 }
+
+/** The sheet selections captured before the late re-open. */
+private data class RestoreSource(val audio: Pair<String, Int>?, val text: Pair<String, Int>?)
 
 /** Captures the chosen track's language and label before the media source is rebuilt. */
 private fun trackChoice(selection: Pair<String, Int>?, groups: List<Tracks.Group>): TrackChoice? {
