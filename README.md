@@ -203,7 +203,6 @@ app/                     Gradle project (single module)
 docs/specs/              design document
 docs/plans/              implementation plan, task by task
 skills/                  agent skill: reverse-engineering streaming APIs
-TASKS.md                 feature + bug tracker with verification evidence
 ```
 
 ## Caveats
