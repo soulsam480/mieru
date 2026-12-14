@@ -84,7 +84,7 @@ class StreamHealthCheck {
             .map { it.first }
     }
 
-    private fun request(url: String, headers: Map<String, String>): Request = Request.Builder()
+    internal fun request(url: String, headers: Map<String, String>): Request = Request.Builder()
         .url(url)
         .get()
         .header("Range", "bytes=0-${PREFIX_BYTES - 1}")

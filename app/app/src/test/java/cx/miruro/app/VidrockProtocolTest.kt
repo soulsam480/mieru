@@ -6,6 +6,8 @@ import cx.miruro.app.data.embed.VidrockCrypto
 import cx.miruro.app.data.embed.VidrockKeyParser
 import cx.miruro.app.data.embed.VidrockResolver
 import cx.miruro.app.data.embed.VidrockStream
+import cx.miruro.app.data.embed.directEmbed
+import cx.miruro.app.data.embed.resolveMirrorSources
 import java.security.GeneralSecurityException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -135,27 +137,37 @@ class VidrockLiveTest {
     fun resolves_real_tv_and_movie_pages_to_healthy_playlists() = runBlocking {
         val health = StreamHealthCheck()
 
-        val tv = resolveWithRetry("https://vidrock.to/tv/303745/1/1")
-        assertTrue("tv: no decrypted streams (key or API shape changed)", tv.isNotEmpty())
+        val tv = healthyStreams("https://vidrock.to/tv/303745/1/1", health)
+        assertTrue("tv: no healthy direct streams (key, API, or Referer changed)", tv.isNotEmpty())
         assertTrue("tv: a stream was not an http url", tv.all { it.url.startsWith("http") })
-        val tvHealthy = health.healthy(tv.map { ResolvedEmbed(it.url, emptyMap(), it.server) })
         assertTrue(
-            "tv: none of ${tv.map { it.url }} answered as a playlist",
-            tvHealthy.isNotEmpty()
+            "tv: a direct stream has no Referer",
+            tv.all { !it.headers["Referer"].isNullOrBlank() }
         )
 
-        val movie = resolveWithRetry("https://vidrock.to/movie/155")
-        assertTrue("movie: no decrypted streams (movie route changed?)", movie.isNotEmpty())
-        val movieHealthy = health.healthy(
-            movie.map {
-                ResolvedEmbed(it.url, emptyMap(), it.server)
-            }
+        val movie = healthyStreams("https://vidrock.to/movie/155", health)
+        assertTrue(
+            "movie: no healthy direct streams (route, key, or Referer changed)",
+            movie.isNotEmpty()
         )
         assertTrue(
-            "movie: none of ${movie.map { it.url }} answered as a playlist",
-            movieHealthy.isNotEmpty()
+            "movie: a direct stream has no Referer",
+            movie.all { !it.headers["Referer"].isNullOrBlank() }
         )
     }
+
+    /** The app path: map decrypted streams with their Referer, then run the production retry. */
+    private suspend fun healthyStreams(
+        embedUrl: String,
+        health: StreamHealthCheck
+    ): List<ResolvedEmbed> = resolveMirrorSources(
+        direct = true,
+        fetchDirect = {
+            resolveWithRetry(embedUrl).map { directEmbed(it, "VidRock") }
+        },
+        fetchWeb = { emptyList() },
+        health = { health.healthy(it) }
+    )
 
     /**
      * One retry for a slow-but-working site. A genuine key or API break fails both attempts, so the

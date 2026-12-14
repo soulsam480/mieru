@@ -26,13 +26,16 @@ internal data class VidrockStream(
     val server: String,
     val language: String,
     val type: String,
-    val url: String
+    val url: String,
+    /** Origin of the final embed page, sent as the Referer for playback and health checks. */
+    val referer: String
 )
 
 /**
  * Reads vidrock's provider JSON directly. The JSON holds AES-GCM encrypted playlist URLs; the key
  * sits in the site bundle and changes when the site deploys, so it is extracted once per run and
- * re-extracted when a decrypt fails. No WebView, cookies or special headers are involved.
+ * re-extracted when a decrypt fails. The final page origin rides on every stream as its Referer,
+ * because some CDNs gate on it. No WebView or cookies are involved.
  */
 internal object VidrockResolver {
 
@@ -46,7 +49,7 @@ internal object VidrockResolver {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    @Volatile private var cachedKey: ByteArray? = null
+    @Volatile private var cached: CachedKey? = null
 
     fun supports(embedUrl: String): Boolean {
         val host = hostOf(embedUrl) ?: return false
@@ -86,31 +89,34 @@ internal object VidrockResolver {
         if (encrypted.isEmpty()) return@withContext emptyList()
 
         val sample = encrypted.first().value.url
-        var key = cachedKey
-        if (key != null) {
-            log("key=cache bits=${key.size * 8}")
-        } else {
-            key = extractKey(embedUrl, sample, bruteOnly = false)
-            if (key == null) {
-                log("key=missing host=${hostOf(embedUrl)}")
-                return@withContext emptyList()
-            }
+        val embedHost = hostOf(embedUrl).orEmpty()
+        val cachedEntry = cached?.takeIf { it.embedHost == embedHost }
+        if (cachedEntry != null) {
+            log("key=cache host=$embedHost bits=${cachedEntry.key.size * 8}")
         }
-        cachedKey = key
+        val entry =
+            cachedEntry
+                ?: extractKey(embedUrl, sample, bruteOnly = false)
+                ?: run {
+                    log("key=missing host=$embedHost")
+                    return@withContext emptyList()
+                }
+        cached = entry
 
-        var streams = decryptAll(encrypted, key)
-        log("decrypted=${streams.size}/${encrypted.size} bits=${key.size * 8}")
+        var streams = decryptAll(encrypted, entry.key, entry.referer)
+        log("decrypted=${streams.size}/${encrypted.size} bits=${entry.key.size * 8}")
         if (streams.isEmpty()) {
             // A deploy rotated the key, so the cached one is stale.
             log("rotation key rejected, re-extracting")
-            cachedKey = null
-            key = extractKey(embedUrl, sample, bruteOnly = true)
-            if (key == null) {
-                log("rotation recovery failed")
-                return@withContext emptyList()
-            }
-            cachedKey = key
-            streams = decryptAll(encrypted, key)
+            cached = null
+            val recovered =
+                extractKey(embedUrl, sample, bruteOnly = true)
+                    ?: run {
+                        log("rotation recovery failed")
+                        return@withContext emptyList()
+                    }
+            cached = recovered
+            streams = decryptAll(encrypted, recovered.key, recovered.referer)
             log("rotation recovered=${streams.size}/${encrypted.size}")
         }
         streams
@@ -137,23 +143,26 @@ internal object VidrockResolver {
 
     private fun decryptAll(
         entries: List<Map.Entry<String, VidrockProvider>>,
-        key: ByteArray
+        key: ByteArray,
+        referer: String
     ): List<VidrockStream> = entries.mapNotNull { (server, provider) ->
         runCatching { VidrockCrypto.decrypt(provider.url, key) }
             .getOrNull()
             ?.takeIf { it.startsWith("http") }
-            ?.let { VidrockStream(server, provider.language, provider.type, it) }
+            ?.let { VidrockStream(server, provider.language, provider.type, it, referer) }
     }
 
     private suspend fun extractKey(
         embedUrl: String,
         sample: String,
         bruteOnly: Boolean
-    ): ByteArray? {
+    ): CachedKey? {
         val page = fetch(embedUrl.toHttpUrl()) ?: run {
             log("page failed host=${hostOf(embedUrl)}")
             return null
         }
+        val referer = pageOrigin(page.url)
+        val embedHost = hostOf(embedUrl).orEmpty()
         val bundlePath = BUNDLE.find(page.text)?.value ?: run {
             log("bundle missing host=${page.url.host}")
             return null
@@ -171,16 +180,23 @@ internal object VidrockResolver {
         if (!bruteOnly) {
             VidrockKeyParser.findKey(bundle)?.let { key ->
                 log("key=structural host=${bundleUrl.host} bits=${key.size * 8}")
-                return key
+                return CachedKey(embedHost, key, referer)
             }
         }
 
         val candidates = VidrockKeyParser.candidates(bundle)
         log("key=brute host=${bundleUrl.host} candidates=${candidates.size}")
-        return candidates.firstOrNull { candidate ->
-            runCatching { VidrockCrypto.decrypt(sample, candidate) }.isSuccess
-        }?.also { key -> log("key=brute bits=${key.size * 8}") }
+        val key =
+            candidates.firstOrNull { candidate ->
+                runCatching { VidrockCrypto.decrypt(sample, candidate) }.isSuccess
+            } ?: return null
+        log("key=brute bits=${key.size * 8}")
+        return CachedKey(embedHost, key, referer)
     }
+
+    /** The final page origin, with a trailing slash, as a browser would send it in a Referer. */
+    fun pageOrigin(pageUrl: HttpUrl): String =
+        pageUrl.newBuilder().encodedPath("/").query(null).fragment(null).build().toString()
 
     private suspend fun fetchText(url: HttpUrl): String? = fetch(url)?.text
 
@@ -234,6 +250,8 @@ internal object VidrockResolver {
     }
 
     private data class Fetched(val url: HttpUrl, val text: String)
+
+    private data class CachedKey(val embedHost: String, val key: ByteArray, val referer: String)
 
     @Serializable
     private data class VidrockProvider(
