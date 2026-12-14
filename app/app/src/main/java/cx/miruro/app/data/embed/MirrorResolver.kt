@@ -53,6 +53,18 @@ private suspend fun fetchOrEmpty(fetch: suspend () -> List<ResolvedEmbed>): List
         emptyList()
     }
 
+/** The player and health check both read [ResolvedEmbed.headers], so the Referer rides along. */
+internal fun directEmbed(stream: VidrockStream, label: String): ResolvedEmbed = ResolvedEmbed(
+    url = stream.url,
+    headers =
+        if (stream.referer.isBlank()) {
+            emptyMap()
+        } else {
+            mapOf("Referer" to stream.referer)
+        },
+    provider = "$label · ${stream.server}"
+)
+
 /**
  * One mirror in, healthy playlists out. Vidrock pages resolve over HTTP; every other mirror keeps
  * the hidden-WebView path. A direct failure falls back to the WebView for that URL, so a redeploy
@@ -98,13 +110,7 @@ class MirrorResolver(
     private suspend fun directSources(embedUrl: String, label: String): List<ResolvedEmbed> = try {
         VidrockResolver.resolve(embedUrl)
             .distinctBy { it.url }
-            .map { stream ->
-                ResolvedEmbed(
-                    url = stream.url,
-                    headers = emptyMap(),
-                    provider = "$label · ${stream.server}"
-                )
-            }
+            .map { directEmbed(it, label) }
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (error: Exception) {
