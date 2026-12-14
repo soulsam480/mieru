@@ -12,6 +12,48 @@ interface MirrorSourceResolver {
 }
 
 /**
+ * Resolves one mirror with at most one direct retry. Vidrock occasionally collapses its provider
+ * set to a single dead host; a fresh API call in that window usually returns the healthy set. An
+ * empty, thrown, or already-healthy first set never retries, and the WebView fallback is unchanged.
+ */
+internal suspend fun resolveMirrorSources(
+    direct: Boolean,
+    fetchDirect: suspend () -> List<ResolvedEmbed>,
+    fetchWeb: suspend () -> List<ResolvedEmbed>,
+    health: suspend (List<ResolvedEmbed>) -> List<ResolvedEmbed>,
+    onRetry: (Int) -> Unit = {}
+): List<ResolvedEmbed> {
+    var healthy = emptyList<ResolvedEmbed>()
+
+    if (direct) {
+        val first = fetchOrEmpty(fetchDirect)
+        if (first.isNotEmpty()) {
+            healthy = health(first)
+            if (healthy.isEmpty()) {
+                onRetry(first.size)
+                val retry = fetchOrEmpty(fetchDirect)
+                if (retry.isNotEmpty()) healthy = health(retry)
+            }
+        }
+    }
+
+    if (healthy.isEmpty()) {
+        val web = fetchOrEmpty(fetchWeb)
+        if (web.isNotEmpty()) healthy = health(web)
+    }
+    return healthy
+}
+
+private suspend fun fetchOrEmpty(fetch: suspend () -> List<ResolvedEmbed>): List<ResolvedEmbed> =
+    try {
+        fetch()
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+/**
  * One mirror in, healthy playlists out. Vidrock pages resolve over HTTP; every other mirror keeps
  * the hidden-WebView path. A direct failure falls back to the WebView for that URL, so a redeploy
  * that defeats key extraction does not remove the mirror. The outcome feeds the rank store.
@@ -30,22 +72,16 @@ class MirrorResolver(
         val direct = VidrockResolver.supports(embedUrl)
         logD("mirror=$mirror choice=${if (direct) "direct" else "web"}")
 
-        var candidates = if (direct) {
-            directSources(
-                embedUrl,
-                label
+        val healthy =
+            resolveMirrorSources(
+                direct = direct,
+                fetchDirect = { directSources(embedUrl, label) },
+                fetchWeb = { webSources(context, embedUrl, label) },
+                health = { healthCheck(mirror, it) },
+                onRetry = { count ->
+                    logD("mirror=$mirror direct first-set health=0/$count, retrying once")
+                }
             )
-        } else {
-            webSources(context, embedUrl, label)
-        }
-        var healthy = healthCheck(mirror, candidates)
-
-        // Direct can return nothing or only dead hosts. The embed page is still worth a try.
-        if (healthy.isEmpty() && direct) {
-            logW("mirror=$mirror direct produced no healthy playlist, falling back to web")
-            candidates = webSources(context, embedUrl, label)
-            healthy = healthCheck(mirror, candidates)
-        }
 
         if (healthy.isEmpty()) {
             logW("mirror=$mirror resolved nothing")
