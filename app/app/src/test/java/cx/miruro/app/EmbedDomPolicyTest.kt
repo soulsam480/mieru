@@ -1,9 +1,11 @@
 package cx.miruro.app
 
 import cx.miruro.app.data.embed.EmbedDomPolicy
+import cx.miruro.app.data.embed.OptionAttributionPolicy
 import cx.miruro.app.data.embed.ServerOption
 import cx.miruro.app.data.embed.ServerSelect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -92,5 +94,50 @@ class EmbedDomPolicyTest {
         assertTrue(EmbedDomPolicy.parseServerSelects("not json").isEmpty())
         assertNull(EmbedDomPolicy.chooseServerSelect(emptyList()))
         assertTrue(EmbedDomPolicy.parseServerSelects("[{}]").isEmpty())
+    }
+
+    @Test
+    fun class_name_is_parsed_and_ranks_a_server_select_above_a_larger_url_select() {
+        val json =
+            """
+            [
+              {"index":0,"id":"","name":"","className":"quality-list","options":[
+                {"index":0,"label":"1080p","value":"https://cdn.example/1080.m3u8"},
+                {"index":1,"label":"720p","value":"https://cdn.example/720.m3u8"},
+                {"index":2,"label":"360p","value":"https://cdn.example/360.m3u8"}
+              ]},
+              {"index":1,"id":"","name":"","className":"serverSelect","options":[
+                {"index":0,"label":"Nova","value":"n1"}
+              ]}
+            ]
+            """
+                .trimIndent()
+
+        val selects = EmbedDomPolicy.parseServerSelects(json)
+        assertEquals("serverSelect", selects[1].className)
+        assertEquals(1, EmbedDomPolicy.chooseServerSelect(selects)!!.index)
+    }
+
+    @Test
+    fun attribution_waits_for_a_quiet_window_bounded_by_max_wait() {
+        val policy = OptionAttributionPolicy()
+        assertEquals(250L, policy.onPlaylist(1_000L))
+        assertFalse(policy.shouldAdvance(1_100L))
+        assertEquals(250L, policy.onPlaylist(1_100L))
+        assertFalse(policy.shouldAdvance(1_300L))
+        assertTrue(policy.shouldAdvance(1_350L))
+
+        policy.reset()
+        assertEquals(250L, policy.onPlaylist(2_000L))
+        for (at in 2_100L..2_900L step 100L) {
+            policy.onPlaylist(at)
+        }
+        assertTrue(
+            "repeated requests must not postpone past max wait",
+            policy.shouldAdvance(2_900L)
+        )
+
+        policy.reset()
+        assertFalse(policy.shouldAdvance(3_000L))
     }
 }

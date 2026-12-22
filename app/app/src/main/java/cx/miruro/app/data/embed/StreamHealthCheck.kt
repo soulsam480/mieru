@@ -36,60 +36,63 @@ class StreamHealthCheck {
             .build()
 
     suspend fun isHealthy(url: String, headers: Map<String, String> = emptyMap()): Boolean =
-        probe(url, headers).healthy
+        probe(url, headers, rangeBytes = PREFIX_BYTES).healthy
 
-    suspend fun probe(url: String, headers: Map<String, String> = emptyMap()): StreamProbe =
-        suspendCancellableCoroutine { continuation ->
-            val call =
-                try {
-                    client.newCall(request(url, headers, PROBE_BYTES))
-                } catch (_: Exception) {
+    suspend fun probe(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        rangeBytes: Int = PROBE_BYTES
+    ): StreamProbe = suspendCancellableCoroutine { continuation ->
+        val call =
+            try {
+                client.newCall(request(url, headers, rangeBytes))
+            } catch (_: Exception) {
+                if (continuation.isActive) continuation.resume(StreamProbe())
+                return@suspendCancellableCoroutine
+            }
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(
+            object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
                     if (continuation.isActive) continuation.resume(StreamProbe())
-                    return@suspendCancellableCoroutine
                 }
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(
-                object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        if (continuation.isActive) continuation.resume(StreamProbe())
-                    }
 
-                    override fun onResponse(call: Call, response: Response) {
-                        val probe =
-                            runCatching {
-                                response.use { result ->
-                                    val prefix =
-                                        result.body.byteStream().use { stream ->
-                                            val bytes = ByteArray(PROBE_BYTES)
-                                            val read = stream.read(bytes)
-                                            if (read > 0) {
-                                                bytes.copyOf(read).decodeToString()
-                                            } else {
-                                                ""
-                                            }
+                override fun onResponse(call: Call, response: Response) {
+                    val probe =
+                        runCatching {
+                            response.use { result ->
+                                val prefix =
+                                    result.body.byteStream().use { stream ->
+                                        val bytes = ByteArray(rangeBytes)
+                                        val read = stream.read(bytes)
+                                        if (read > 0) {
+                                            bytes.copyOf(read).decodeToString()
+                                        } else {
+                                            ""
                                         }
-                                    val contentType = result.header("Content-Type")
-                                    StreamProbe(
-                                        healthy =
-                                            healthyResponse(
-                                                code = result.code,
-                                                contentType = contentType,
-                                                prefix = prefix,
-                                                hlsLike =
-                                                    isHlsLike(url) ||
-                                                        isHlsLike(result.request.url.toString())
-                                            ),
-                                        contentType = contentType,
-                                        prefix = prefix
-                                    )
-                                }
+                                    }
+                                val contentType = result.header("Content-Type")
+                                StreamProbe(
+                                    healthy =
+                                        healthyResponse(
+                                            code = result.code,
+                                            contentType = contentType,
+                                            prefix = prefix,
+                                            hlsLike =
+                                                isHlsLike(url) ||
+                                                    isHlsLike(result.request.url.toString())
+                                        ),
+                                    contentType = contentType,
+                                    prefix = prefix
+                                )
                             }
-                                .getOrDefault(StreamProbe())
-                        if (continuation.isActive) continuation.resume(probe)
-                    }
+                        }
+                            .getOrDefault(StreamProbe())
+                    if (continuation.isActive) continuation.resume(probe)
                 }
-            )
-        }
+            }
+        )
+    }
 
     /** Checks every candidate at once and keeps the healthy ones in the order they were given. */
     suspend fun healthy(streams: List<ResolvedEmbed>): List<ResolvedEmbed> = coroutineScope {

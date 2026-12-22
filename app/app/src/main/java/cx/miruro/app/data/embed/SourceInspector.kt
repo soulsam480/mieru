@@ -1,62 +1,65 @@
 package cx.miruro.app.data.embed
 
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
- * Inspects one resolved stream URL. A plain playlist is health-checked and gets its HLS master
- * variants as metadata. A JSON quality list is expanded into one source per healthy entry, with
- * every entry's URL health-checked on its own.
+ * Inspects one resolved stream URL. A plain non-JSON response is health-checked and gets its HLS
+ * master variants as metadata. A JSON quality list is expanded into one source per healthy entry,
+ * with every entry's URL health-checked on its own and emitted as soon as it passes. A JSON-like
+ * response that cannot be parsed yields no source rather than a bogus stream.
  */
 internal suspend fun inspectEmbed(
     candidate: ResolvedEmbed,
+    onHealthy: suspend (ResolvedEmbed) -> Unit = {},
     probe: suspend (ResolvedEmbed) -> StreamProbe
 ): List<ResolvedEmbed> = coroutineScope {
     val first = probe(candidate)
-    val qualities =
-        if (looksLikeJsonQualityList(first)) {
-            parseJsonQualities(first.prefix, candidate.url)
-        } else {
-            emptyList()
-        }
-
-    if (qualities.isEmpty()) {
-        // Not a JSON list, or malformed/empty JSON: fall back to treating the URL as one stream.
-        return@coroutineScope if (first.healthy) {
-            listOf(candidate.withHlsQualities(first.prefix))
-        } else {
-            emptyList()
-        }
+    if (!looksLikeJsonQualityList(first)) {
+        if (!first.healthy) return@coroutineScope emptyList()
+        val source = candidate.withHlsQualities(first.prefix)
+        onHealthy(source)
+        return@coroutineScope listOf(source)
     }
 
-    val checked =
-        qualities
-            .map { quality ->
-                async {
+    val qualities = parseJsonQualities(first.prefix, candidate.url)
+    if (qualities.isEmpty()) return@coroutineScope emptyList()
+
+    val labelled = uniqueQualityLabels(qualities)
+    val healthy = arrayOfNulls<ResolvedEmbed>(labelled.size)
+    val permits = Semaphore(MAX_JSON_QUALITY_CONCURRENCY)
+    val jobs =
+        labelled.mapIndexed { index, quality ->
+            launch {
+                permits.withPermit {
                     val entry = candidate.copy(url = quality.url, quality = quality.label)
-                    quality to probe(entry).healthy
+                    if (probe(entry).healthy) {
+                        val source =
+                            candidate.copy(
+                                url = quality.url,
+                                provider = qualityProviderLabel(candidate.provider, quality.label),
+                                quality = quality.label,
+                                qualities = labelled
+                            )
+                        healthy[index] = source
+                        onHealthy(source)
+                    }
                 }
             }
-            .awaitAll()
-            .filter { it.second }
-    if (checked.isEmpty()) return@coroutineScope emptyList()
-
-    val labelled = uniqueQualityLabels(checked.map { it.first })
-    checked.mapIndexed { index, _ ->
-        val quality = labelled[index]
-        candidate.copy(
-            url = quality.url,
-            provider = qualityProviderLabel(candidate.provider, quality.label),
-            quality = quality.label,
-            qualities = labelled
-        )
-    }
+        }
+    jobs.joinAll()
+    healthy.filterNotNull().toList()
 }
 
 class SourceInspector(private val health: StreamHealthCheck = StreamHealthCheck()) {
-    suspend fun inspect(candidate: ResolvedEmbed): List<ResolvedEmbed> =
-        inspectEmbed(candidate) { embed -> health.probe(embed.url, embed.headers) }
+    suspend fun inspect(
+        candidate: ResolvedEmbed,
+        onHealthy: suspend (ResolvedEmbed) -> Unit = {}
+    ): List<ResolvedEmbed> =
+        inspectEmbed(candidate, onHealthy) { embed -> health.probe(embed.url, embed.headers) }
 }
 
 private fun looksLikeJsonQualityList(probe: StreamProbe): Boolean {
@@ -86,3 +89,5 @@ private fun uniqueQualityLabels(entries: List<StreamQuality>): List<StreamQualit
         if (count == 1) quality else quality.copy(label = "$base ($count)")
     }
 }
+
+private const val MAX_JSON_QUALITY_CONCURRENCY = 6

@@ -46,3 +46,13 @@ internal fun sourceOption(
 internal fun orderCachedSources(checked: List<Pair<SourceStream, Boolean>>): List<SourceStream> =
     checked.filter { it.second }.map { it.first } +
         checked.filterNot { it.second }.map { it.first }
+
+/**
+ * Records a failed playback source by its canonical identity: the cached source moves to the end
+ * and its mirror is demoted in the rank store. Returns null when the cache entry no longer has it.
+ */
+internal fun demoteFailedSource(key: ResolvedPlaybackCache.Key, sourceId: String): SourceStream? {
+    val demoted = ResolvedPlaybackCache.demoteSource(key, sourceId) ?: return null
+    if (demoted.origin.isNotBlank()) MirrorRankStore.markFailure(demoted.origin)
+    return demoted
+}

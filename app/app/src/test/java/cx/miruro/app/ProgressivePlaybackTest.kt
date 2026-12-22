@@ -1,6 +1,7 @@
 package cx.miruro.app
 
 import cx.miruro.app.data.Subtitle
+import cx.miruro.app.data.embed.MirrorRankStore
 import cx.miruro.app.data.embed.MirrorSource
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolvedEmbed
@@ -9,11 +10,13 @@ import cx.miruro.app.data.embed.SourceStream
 import cx.miruro.app.data.embed.StreamQuality
 import cx.miruro.app.data.embed.appendEmbedOptions
 import cx.miruro.app.data.embed.asStream
+import cx.miruro.app.data.embed.demoteFailedSource
 import cx.miruro.app.data.embed.initialEmbedOptions
 import cx.miruro.app.data.embed.orderCachedSources
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -321,5 +324,88 @@ class ProgressivePlaybackTest {
         assertEquals("720p", stream.quality)
         assertEquals(qualities, stream.qualities)
         assertEquals("Main 5 · Nova · 720p|Nova|https://cdn.example/720.m3u8", stream.sourceId)
+    }
+
+    @Test
+    fun blank_server_identity_is_canonical_across_embed_stream_options_and_cache() {
+        val web = embed("Main 1", "", "https://cdn.example/list.m3u8")
+        val expected = "Main 1|embed|https://cdn.example/list.m3u8"
+
+        assertEquals("blank server normalizes once", expected, web.sourceId)
+        val stream = web.asStream()
+        assertEquals(expected, stream.sourceId)
+        val source =
+            SourceStream(
+                label = "Main 1",
+                stream = web,
+                origin = "https://viduki.net/1/tv/1/1/1"
+            )
+        assertEquals(expected, source.sourceId)
+
+        val request =
+            PlaybackRequest(
+                stream = web,
+                title = "Show",
+                caption = "S1 E1",
+                mediaId = "show",
+                kind = "TV",
+                poster = null,
+                season = 1,
+                episode = 1,
+                sources = listOf(source)
+            )
+        val options = initialEmbedOptions(request)
+        assertEquals(1, options.size)
+        assertEquals(expected, options.single().sourceId)
+
+        val subtitles = listOf(Subtitle(language = "eng", file = "https://subs.example/e.vtt"))
+        val firstEmission = appendEmbedOptions(options, listOf(source), subtitles)
+        assertEquals(
+            "a repeated session emission must not duplicate the option",
+            1,
+            firstEmission.size
+        )
+        val secondEmission = appendEmbedOptions(firstEmission, listOf(source.copy()), subtitles)
+        assertEquals(1, secondEmission.size)
+        assertEquals(options.single(), secondEmission.single())
+    }
+
+    @Test
+    fun failed_blank_server_source_demotes_by_canonical_identity_and_marks_failure() {
+        ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+        MirrorRankStore.attach(
+            File(Files.createTempDirectory("canonical-rank").toFile(), "mirror-rank.json")
+        )
+        val k = key("canonical-demote")
+        val origin = "https://dead-mirror.example/tv/1/1/1"
+        val blank =
+            SourceStream(
+                label = "Main 1",
+                stream = embed("Main 1", "", "https://cdn.example/list.m3u8"),
+                origin = origin
+            )
+        val other = source("Main 1 · Nova", "Nova", "https://cdn.example/nova.m3u8")
+        ResolvedPlaybackCache.put(
+            k,
+            ResolvedPlaybackCache.Hit(
+                sources = listOf(blank, other),
+                caption = "S1 E1",
+                untried = emptyList()
+            )
+        )
+
+        val handoffSourceId = blank.stream.asStream().sourceId
+        val demoted = demoteFailedSource(k, handoffSourceId)
+
+        assertNotNull("canonical handoff identity did not find the cached source", demoted)
+        assertEquals(blank.stream.url, demoted!!.stream.url)
+        assertEquals(
+            listOf(other.stream.url, blank.stream.url),
+            ResolvedPlaybackCache.get(k)!!.sources.map { it.stream.url }
+        )
+        assertTrue(
+            "the failed mirror was not recorded in the rank store",
+            MirrorRankStore.sortKey(origin) > 0L
+        )
     }
 }

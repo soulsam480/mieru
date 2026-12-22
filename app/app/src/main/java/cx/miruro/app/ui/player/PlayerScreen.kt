@@ -43,9 +43,8 @@ import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.PlaybackPrefsStore
 import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.StyleStore
-import cx.miruro.app.data.embed.MirrorRankStore
 import cx.miruro.app.data.embed.PlaybackRequest
-import cx.miruro.app.data.embed.ResolvedPlaybackCache
+import cx.miruro.app.data.embed.demoteFailedSource
 import cx.miruro.app.data.windowAt
 import kotlinx.coroutines.delay
 
@@ -101,12 +100,7 @@ fun PlayerScreen(
             // transient blip must not force a full re-resolve.
             direct?.let { request ->
                 val sourceId = vm.state.value.stream?.sourceId ?: request.stream.sourceId
-                ResolvedPlaybackCache.demoteSource(
-                    request.cacheKey,
-                    sourceId
-                )?.origin?.let { origin ->
-                    if (origin.isNotBlank()) MirrorRankStore.markFailure(origin)
-                }
+                demoteFailedSource(request.cacheKey, sourceId)
             }
             vm.nextOptionOnFailure()
         }
@@ -139,13 +133,17 @@ fun PlayerScreen(
         // A fresh stream retires whatever the previous episode was counting down to.
         upNextSeconds = null
         val newEpisode = state.episode != openedEpisode
-        val switchingSource = !newEpisode && openedSource != null && openedSource != streamKey
-        if (!switchingSource) chrome.selectedText = null
+        val switchPlan = sourceSwitchPlan(newEpisode, openedSource, streamKey)
+        if (!switchPlan.restoreTracks) chrome.selectedText = null
         openedEpisode = state.episode
         openedSource = streamKey
         openedSubtitles = stream.subtitles
+        if (switchPlan.resetQuality) {
+            chrome.qualityLabel = null
+            controller.useVideoGroup(null)
+        }
         val restore =
-            if (switchingSource) {
+            if (switchPlan.restoreTracks) {
                 val source = RestoreSource(chrome.selectedAudio, chrome.selectedText)
                 restoreSource = source
                 TrackRestore(

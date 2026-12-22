@@ -1,5 +1,6 @@
 package cx.miruro.app.data
 
+import cx.miruro.app.data.canonicalSourceId
 import cx.miruro.app.data.embed.StreamQuality
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -167,7 +168,7 @@ data class ResolvedStream(
         get() = mimeHint == "mp4" || url.contains(".mp4", ignoreCase = true)
 
     /** Stable source identity; a display label alone can collide between servers. */
-    val sourceId: String get() = "$provider|$server|$url"
+    val sourceId: String get() = canonicalSourceId(provider, server, url)
 }
 
 // ---------- local progress ----------

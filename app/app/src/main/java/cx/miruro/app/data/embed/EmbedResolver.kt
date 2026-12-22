@@ -14,13 +14,23 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import cx.miruro.app.data.Http
+import cx.miruro.app.data.canonicalSourceId
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 
 /** A playlist the embed page asked for, plus the headers it sent to get it. */
 @Serializable
@@ -39,7 +49,7 @@ data class ResolvedEmbed(
     val qualities: List<StreamQuality> = emptyList()
 ) {
     /** Stable identity: two sources with the same label but different URLs are still distinct. */
-    val sourceId: String get() = "$provider|$server|$url"
+    val sourceId: String get() = canonicalSourceId(provider, server, url)
 }
 
 /**
@@ -63,88 +73,160 @@ class EmbedResolver {
         embedUrl: String,
         provider: String,
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
-    ): List<ResolvedEmbed> = withContext(Dispatchers.Main) {
-        val activity = context.findActivity()
-        Log.d(TAG, "resolve start host=${embedUrl.substringAfter("//").substringBefore("/")}")
+    ): List<ResolvedEmbed> {
+        val raw: List<ResolvedEmbed> =
+            withContext(Dispatchers.Main) {
+                val activity = context.findActivity()
+                Log.d(
+                    TAG,
+                    "resolve start host=${embedUrl.substringAfter("//").substringBefore("/")}"
+                )
 
-        if (activity == null) {
-            Log.w(TAG, "no activity: an unattached WebView never autoplays")
-            return@withContext emptyList()
-        }
+                if (activity == null) {
+                    Log.w(TAG, "no activity: an unattached WebView never autoplays")
+                    return@withContext emptyList()
+                }
 
-        // WebViews are heavy; many providers resolve in the background at once, so only a couple
-        // may load pages concurrently.
-        webViews.withPermit {
-            suspendCancellableCoroutine { continuation ->
-                val root = activity.window?.decorView as? ViewGroup
-                val web =
-                    WebView(activity).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.userAgentString = USER_AGENT
-                    }
+                // WebViews are heavy; many providers resolve in the background at once, so only
+                // a couple may load pages concurrently.
+                webViews.withPermit {
+                    suspendCancellableCoroutine { continuation ->
+                        val root = activity.window?.decorView as? ViewGroup
+                        val web =
+                            WebView(activity).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                settings.userAgentString = USER_AGENT
+                            }
 
-                val session =
-                    EmbedSession(
-                        web = web,
-                        root = root,
-                        provider = provider,
-                        onFinished = { result ->
-                            Log.d(
-                                TAG,
-                                if (result.isEmpty()) {
-                                    "resolve timeout"
-                                } else {
-                                    "resolve ok sources=${result.size} host=" +
-                                        result.first().url
-                                            .substringAfter("//")
-                                            .substringBefore("/")
+                        val session =
+                            EmbedSession(
+                                web = web,
+                                root = root,
+                                provider = provider,
+                                onFinished = { result ->
+                                    Log.d(
+                                        TAG,
+                                        if (result.isEmpty()) {
+                                            "resolve timeout"
+                                        } else {
+                                            "resolve ok sources=${result.size} host=" +
+                                                result.first().url
+                                                    .substringAfter("//")
+                                                    .substringBefore("/")
+                                        }
+                                    )
+                                    if (continuation.isActive) {
+                                        continuation.resumeWith(Result.success(result))
+                                    }
                                 }
                             )
-                            if (continuation.isActive) {
-                                continuation.resumeWith(Result.success(result))
-                            }
-                        }
-                    )
 
-                web.webViewClient =
-                    object : WebViewClient() {
-                        override fun onPageFinished(view: WebView?, url: String?) {
-                            session.onPageFinished(url)
-                        }
+                        web.webViewClient =
+                            object : WebViewClient() {
+                                override fun onPageFinished(view: WebView?, url: String?) {
+                                    session.onPageFinished(url)
+                                }
 
-                        override fun shouldInterceptRequest(
-                            view: WebView?,
-                            request: WebResourceRequest
-                        ): WebResourceResponse? {
-                            val url = request.url.toString()
-                            if (isPlaylist(url)) {
-                                session.onPlaylistRequest(url, headersFor(request, url))
+                                override fun shouldInterceptRequest(
+                                    view: WebView?,
+                                    request: WebResourceRequest
+                                ): WebResourceResponse? {
+                                    val url = request.url.toString()
+                                    if (isPlaylist(url)) {
+                                        session.onPlaylistRequest(url, headersFor(request, url))
+                                    }
+                                    return null
+                                }
                             }
-                            return null
+
+                        // Two pixels on screen is the difference between a player that autoplays
+                        // and one that sits waiting for a gesture it will never get.
+                        runCatching { root?.addView(web, ViewGroup.LayoutParams(2, 2)) }
+                            .onFailure { Log.w(TAG, "attach failed: ${it.message}") }
+
+                        continuation.invokeOnCancellation { session.cancel() }
+                        session.start(embedUrl, timeoutMs)
+                    }
+                }
+            }
+        if (raw.size <= 1) return raw
+        return keepTopLevelPlaylists(raw) { playlist -> fetchPlaylistBody(playlist) }
+    }
+
+    /** Reads a captured playlist body so variants of a master are not kept as separate sources. */
+    private suspend fun fetchPlaylistBody(playlist: ResolvedEmbed): String? =
+        suspendCancellableCoroutine { continuation ->
+            val request =
+                try {
+                    Request.Builder()
+                        .url(playlist.url)
+                        .get()
+                        .header("Accept", "*/*")
+                        .apply {
+                            if (playlist.headers.keys.none { it.equals("User-Agent", true) }) {
+                                header("User-Agent", Http.UA)
+                            }
+                            playlist.headers.forEach { (name, value) -> header(name, value) }
                         }
+                        .build()
+                } catch (_: Exception) {
+                    if (continuation.isActive) continuation.resume(null)
+                    return@suspendCancellableCoroutine
+                }
+            val call = playlistClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resume(null)
                     }
 
-                // Two pixels on screen is the difference between a player that autoplays and one
-                // that sits waiting for a gesture it will never get.
-                runCatching { root?.addView(web, ViewGroup.LayoutParams(2, 2)) }
-                    .onFailure { Log.w(TAG, "attach failed: ${it.message}") }
-
-                continuation.invokeOnCancellation { session.cancel() }
-                session.start(embedUrl, timeoutMs)
-            }
+                    override fun onResponse(call: Call, response: Response) {
+                        val body =
+                            runCatching {
+                                response.use { result ->
+                                    if (!result.isSuccessful) {
+                                        null
+                                    } else {
+                                        result.body.byteStream().use { stream ->
+                                            val bytes = ByteArray(MAX_PLAYLIST_BODY_BYTES)
+                                            var total = 0
+                                            while (total < bytes.size) {
+                                                val read =
+                                                    stream.read(bytes, total, bytes.size - total)
+                                                if (read <= 0) break
+                                                total += read
+                                            }
+                                            bytes.copyOf(total).decodeToString()
+                                        }
+                                    }
+                                }
+                            }
+                                .getOrNull()
+                        if (continuation.isActive) continuation.resume(body)
+                    }
+                }
+            )
         }
-    }
 
     private companion object {
         const val TAG = "EmbedResolver"
         const val DEFAULT_TIMEOUT_MS = 15_000L
+        const val MAX_PLAYLIST_BODY_BYTES = 64 * 1024
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/156.0.0.0 Mobile Safari/537.36"
 
         val webViews = Semaphore(2)
+        val playlistClient =
+            OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .callTimeout(6, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(false)
+                .build()
 
         fun isPlaylist(url: String): Boolean {
             val lower = url.lowercase()
@@ -192,6 +274,7 @@ private class EmbedSession(
     private var optionGotPlaylist = false
     private var selectWaitStartedAt = 0L
     private var pageProbeStartedAt = 0L
+    private val attribution = OptionAttributionPolicy()
 
     private var timeout: Runnable? = null
     private var settle: Runnable? = null
@@ -227,11 +310,16 @@ private class EmbedSession(
         if (finished.get()) return
         stopPageProbe()
         if (enumerating) {
+            val now = SystemClock.uptimeMillis()
             if (!optionGotPlaylist) {
                 optionGotPlaylist = true
                 recordPlaylist(url, headers, activeLabel)
-                scheduleAdvanceFromOption()
+                optionTimeout?.let(main::removeCallbacks)
+                optionTimeout = null
             }
+            // Repeated requests from this option (for example variant playlists) keep the current
+            // label active longer, but the wait is bounded so one busy option cannot stall all.
+            scheduleAdvanceFromOption(attribution.onPlaylist(now))
             return
         }
         recordPlaylist(url, headers, null)
@@ -408,6 +496,7 @@ private class EmbedSession(
     private fun advanceOption() {
         if (finished.get()) return
         clearOptionTimers()
+        attribution.reset()
         optionIndex += 1
         if (optionIndex >= options.size) {
             finishNow()
@@ -440,17 +529,23 @@ private class EmbedSession(
         main.postDelayed(timeoutRunnable, OPTION_WAIT_MS)
     }
 
-    private fun scheduleAdvanceFromOption() {
+    private fun scheduleAdvanceFromOption(delayMs: Long) {
         optionTimeout?.let(main::removeCallbacks)
         optionTimeout = null
         optionAdvance?.let(main::removeCallbacks)
         val runnable =
             Runnable {
                 optionAdvance = null
-                if (!finished.get()) advanceOption()
+                if (finished.get()) return@Runnable
+                val now = SystemClock.uptimeMillis()
+                if (!attribution.shouldAdvance(now)) {
+                    scheduleAdvanceFromOption(attribution.nextDelay(now))
+                    return@Runnable
+                }
+                advanceOption()
             }
         optionAdvance = runnable
-        main.postDelayed(runnable, OPTION_SETTLE_MS)
+        main.postDelayed(runnable, delayMs)
     }
 
     private fun clearOptionTimers() {
@@ -500,7 +595,6 @@ private class EmbedSession(
         const val PAGE_SELECT_WAIT_MS = 3_000L
         const val SELECT_NUDGE_MS = 120L
         const val OPTION_WAIT_MS = 1_200L
-        const val OPTION_SETTLE_MS = 150L
         const val MAX_SERVER_OPTIONS = 12
         const val START_PLAYBACK_JS =
             "(function(){" +

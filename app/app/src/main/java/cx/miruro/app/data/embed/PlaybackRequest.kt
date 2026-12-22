@@ -1,5 +1,6 @@
 package cx.miruro.app.data.embed
 
+import cx.miruro.app.data.EMBED_SERVER
 import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.Subtitle
 
@@ -11,7 +12,7 @@ fun ResolvedEmbed.asStream(subtitles: List<Subtitle> = emptyList()): ResolvedStr
         headers = headers,
         subtitles = subtitles,
         provider = provider,
-        server = server.ifBlank { "embed" },
+        server = server.ifBlank { EMBED_SERVER },
         language = language,
         flag = flag,
         quality = quality,

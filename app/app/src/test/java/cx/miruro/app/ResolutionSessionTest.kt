@@ -1,9 +1,12 @@
 package cx.miruro.app
 
 import cx.miruro.app.data.embed.MirrorSource
+import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolutionSession
 import cx.miruro.app.data.embed.ResolvedEmbed
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
+import cx.miruro.app.data.embed.appendEmbedOptions
+import cx.miruro.app.data.embed.initialEmbedOptions
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
@@ -163,6 +166,45 @@ class ResolutionSessionTest {
             done.sources.map { it.stream.sourceId }.distinct().size
         )
     }
+
+    @Test(timeout = 10_000)
+    fun blank_server_webview_source_emits_once_and_does_not_duplicate_existing_option() =
+        runBlocking {
+            ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+            val k = key("blank-server-session")
+            val web = embed("Main 1", server = "", url = "https://cdn.example/list.m3u8")
+            val session =
+                newSession(k, listOf(provider("web"))) { _, emit ->
+                    emit(web)
+                    emit(web.copy())
+                    listOf(web, web)
+                }
+
+            session.start()
+            val done =
+                withTimeout(2_000L) {
+                    session.state.first { it.finished }
+                }
+
+            val expectedId = "Main 1|embed|https://cdn.example/list.m3u8"
+            assertEquals(listOf(expectedId), done.sources.map { it.sourceId })
+            val request =
+                PlaybackRequest(
+                    stream = done.sources.single().stream,
+                    title = "Show",
+                    caption = "S1 E1",
+                    mediaId = "web",
+                    kind = "TV",
+                    poster = null,
+                    season = 1,
+                    episode = 1,
+                    sources = done.sources
+                )
+            val options = initialEmbedOptions(request)
+            assertEquals(1, options.size)
+            assertEquals(expectedId, options.single().sourceId)
+            assertEquals(options, appendEmbedOptions(options, done.sources, emptyList()))
+        }
 
     @Test(timeout = 10_000)
     fun cancelling_the_session_cancels_in_flight_providers() = runBlocking {

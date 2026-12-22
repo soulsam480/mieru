@@ -347,8 +347,9 @@ internal fun PlayerSheets(
                         dismiss()
                     }
                 )
+                val availableUrls = options.mapTo(HashSet()) { it.stream.url }
                 val serverQualities = currentStream?.qualities.orEmpty().filter {
-                    it.url.isNotBlank()
+                    it.url.isNotBlank() && it.url in availableUrls
                 }
                 if (serverQualities.isNotEmpty()) {
                     val selectedUrl = options.getOrNull(selectedSource)?.stream?.url

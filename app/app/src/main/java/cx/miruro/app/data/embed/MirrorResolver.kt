@@ -33,36 +33,45 @@ interface MirrorSourceResolver {
 }
 
 /**
- * Resolves one mirror with at most one direct retry. Vidrock occasionally collapses its provider
- * set to a single dead host; a fresh API call in that window usually returns the healthy set. An
- * empty, thrown, or already-healthy first set never retries, and the WebView fallback is unchanged.
+ * Shared retry/fallback flow used by the production mirror resolver and its tests. A direct set
+ * is inspected first; only when it yields no healthy source does Vidrock get one fresh retry and,
+ * failing that, the WebView fallback. Healthy sources are emitted through [onSource] as soon as
+ * [inspect] confirms them, while the returned list keeps every healthy source once.
  */
-internal suspend fun resolveMirrorSources(
+internal suspend fun streamMirrorSources(
     direct: Boolean,
     fetchDirect: suspend () -> List<ResolvedEmbed>,
     fetchWeb: suspend () -> List<ResolvedEmbed>,
-    health: suspend (List<ResolvedEmbed>) -> List<ResolvedEmbed>,
+    inspect: suspend (List<ResolvedEmbed>, suspend (ResolvedEmbed) -> Unit) -> List<ResolvedEmbed>,
+    onSource: suspend (ResolvedEmbed) -> Unit = {},
     onRetry: (Int) -> Unit = {}
 ): List<ResolvedEmbed> {
-    var healthy = emptyList<ResolvedEmbed>()
+    val healthy = Collections.synchronizedList(mutableListOf<ResolvedEmbed>())
+    val seen = Collections.synchronizedSet(mutableSetOf<String>())
+    val emit: suspend (ResolvedEmbed) -> Unit = { stream ->
+        if (seen.add(stream.sourceId)) {
+            healthy += stream
+            onSource(stream)
+        }
+    }
 
     if (direct) {
         val first = fetchOrEmpty(fetchDirect)
         if (first.isNotEmpty()) {
-            healthy = health(first)
+            inspect(first, emit)
             if (healthy.isEmpty()) {
                 onRetry(first.size)
                 val retry = fetchOrEmpty(fetchDirect)
-                if (retry.isNotEmpty()) healthy = health(retry)
+                if (retry.isNotEmpty()) inspect(retry, emit)
             }
         }
     }
 
     if (healthy.isEmpty()) {
         val web = fetchOrEmpty(fetchWeb)
-        if (web.isNotEmpty()) healthy = health(web)
+        if (web.isNotEmpty()) inspect(web, emit)
     }
-    return healthy
+    return synchronized(healthy) { healthy.toList() }
 }
 
 private suspend fun fetchOrEmpty(fetch: suspend () -> List<ResolvedEmbed>): List<ResolvedEmbed> =
@@ -118,38 +127,24 @@ class MirrorResolver(
         val direct = VidrockResolver.supports(embedUrl)
         logD("mirror=$mirror choice=${if (direct) "direct" else "web"}")
 
-        val emitted = Collections.synchronizedSet(mutableSetOf<String>())
-        val emit: suspend (ResolvedEmbed) -> Unit = { stream ->
-            if (emitted.add(stream.sourceId)) onSource(stream)
-        }
-        val healthy = ArrayList<ResolvedEmbed>()
-
-        if (direct) {
-            val first = directSources(embedUrl, label)
-            if (first.isNotEmpty()) {
-                val checked = inspectAll(mirror, first, emit)
-                healthy += checked
-                if (checked.isEmpty()) {
-                    logD("mirror=$mirror direct first-set health=0/${first.size}, retrying once")
-                    val retry = directSources(embedUrl, label)
-                    if (retry.isNotEmpty()) healthy += inspectAll(mirror, retry, emit)
+        val healthy =
+            streamMirrorSources(
+                direct = direct,
+                fetchDirect = { directSources(embedUrl, label) },
+                fetchWeb = { webSources(context, embedUrl, label) },
+                inspect = { candidates, emit -> inspectAll(mirror, candidates, emit) },
+                onSource = onSource,
+                onRetry = { count ->
+                    logD("mirror=$mirror direct first-set health=0/$count, retrying once")
                 }
-            }
-        }
-
+            )
         if (healthy.isEmpty()) {
-            val webStreams = webSources(context, embedUrl, label)
-            if (webStreams.isNotEmpty()) healthy += inspectAll(mirror, webStreams, emit)
-        }
-
-        val unique = healthy.distinctBy { it.sourceId }
-        if (unique.isEmpty()) {
             logW("mirror=$mirror resolved nothing")
             MirrorRankStore.markFailure(embedUrl)
             return emptyList()
         }
         MirrorRankStore.markSuccess(embedUrl)
-        return unique
+        return healthy
     }
 
     override suspend fun isHealthy(stream: ResolvedEmbed): Boolean =
@@ -184,29 +179,26 @@ class MirrorResolver(
     ): List<ResolvedEmbed> = coroutineScope {
         if (candidates.isEmpty()) return@coroutineScope emptyList()
         val permits = Semaphore(MAX_INSPECT_CONCURRENCY)
-        val healthy = Collections.synchronizedList(mutableListOf<Pair<Int, ResolvedEmbed>>())
+        val emitted = Collections.synchronizedList(mutableListOf<ResolvedEmbed>())
         val jobs =
-            candidates.mapIndexed { index, candidate ->
+            candidates.map { candidate ->
                 launch {
                     permits.withPermit {
-                        val streams =
-                            try {
-                                sourceInspector.inspect(candidate)
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (error: Exception) {
-                                logW("mirror=$mirror inspect failed", error)
-                                emptyList()
+                        try {
+                            sourceInspector.inspect(candidate) { stream ->
+                                emitted += stream
+                                onHealthy(stream)
                             }
-                        streams.forEachIndexed { offset, stream ->
-                            healthy += (index * 1000 + offset) to stream
-                            onHealthy(stream)
+                        } catch (cancel: CancellationException) {
+                            throw cancel
+                        } catch (error: Exception) {
+                            logW("mirror=$mirror inspect failed", error)
                         }
                     }
                 }
             }
         jobs.joinAll()
-        val result = synchronized(healthy) { healthy.sortedBy { it.first }.map { it.second } }
+        val result = synchronized(emitted) { emitted.toList() }
         logD("mirror=$mirror health=${result.size}/${candidates.size}")
         result
     }

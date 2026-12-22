@@ -9,8 +9,12 @@ import cx.miruro.app.data.embed.parseJsonQualities
 import cx.miruro.app.data.embed.qualityDisplay
 import cx.miruro.app.data.embed.qualityLabel
 import cx.miruro.app.data.embed.qualityTier
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -204,16 +208,80 @@ class StreamQualityTest {
     }
 
     @Test
-    fun malformed_or_empty_json_falls_back_to_the_original_candidate() = runBlocking {
-        val base = candidate()
-        val fallback =
-            inspectEmbed(base) { StreamProbe(true, "application/json", "[{broken") }
-        assertEquals(listOf(base), fallback)
+    fun json_quality_first_healthy_source_emits_before_a_slow_probe_finishes() = runBlocking {
+        val base = candidate("https://cdn.example/list")
+        val body =
+            """[{"resolution":"1080p","url":"https://cdn.example/1080.m3u8"},
+               {"resolution":"720p","url":"https://cdn.example/720.m3u8"}]"""
+        val releaseSlow = CompletableDeferred<Unit>()
+        val firstSeen = CompletableDeferred<ResolvedEmbed>()
+        val result =
+            async {
+                inspectEmbed(
+                    base,
+                    onHealthy = { stream -> firstSeen.complete(stream) }
+                ) { embed ->
+                    when (embed.url) {
+                        base.url -> StreamProbe(true, "application/json", body)
 
-        val empty = inspectEmbed(base) { StreamProbe(true, "application/json", "[]") }
-        assertEquals(listOf(base), empty)
+                        "https://cdn.example/1080.m3u8" ->
+                            StreamProbe(true, "application/vnd.apple.mpegurl", "#EXTM3U\n")
 
-        val dead = inspectEmbed(base) { StreamProbe(false, "application/json", "[{broken") }
+                        "https://cdn.example/720.m3u8" -> {
+                            releaseSlow.await()
+                            StreamProbe(true, "application/vnd.apple.mpegurl", "#EXTM3U\n")
+                        }
+
+                        else -> StreamProbe(false)
+                    }
+                }
+            }
+
+        val first = withTimeout(500L) { firstSeen.await() }
+        assertEquals("1080p", first.quality)
+        assertFalse("the slow entry should still be running", result.isCompleted)
+
+        releaseSlow.complete(Unit)
+        val all = withTimeout(2_000L) { result.await() }
+        assertEquals(listOf("1080p", "720p"), all.map { it.quality })
+    }
+
+    @Test
+    fun malformed_or_empty_json_yields_no_source_but_plain_streams_still_work() = runBlocking {
+        val base = candidate("https://cdn.example/list")
+        assertTrue(
+            "malformed JSON must not become a stream",
+            inspectEmbed(base) { StreamProbe(true, "application/json", "[{broken") }.isEmpty()
+        )
+        assertTrue(
+            "an empty JSON quality list must not become a stream",
+            inspectEmbed(base) { StreamProbe(true, "application/json", "[]") }.isEmpty()
+        )
+        assertTrue(
+            "JSON-looking body without a content type must not become a stream",
+            inspectEmbed(base) { StreamProbe(true, null, "  [{broken") }.isEmpty()
+        )
+
+        val longList =
+            "[" +
+                (1..400).joinToString(",") {
+                    """{"resolution":"1080p","url":"https://cdn.example/$it.m3u8"}"""
+                } +
+                "]"
+        val truncated = longList.take(8192)
+        assertEquals(8192, truncated.length)
+        assertTrue(
+            "a truncated JSON quality list must not masquerade as a stream",
+            inspectEmbed(base) { StreamProbe(true, "application/json", truncated) }.isEmpty()
+        )
+
+        val plain = candidate("https://cdn.example/master.m3u8")
+        val source =
+            inspectEmbed(plain) {
+                StreamProbe(true, "application/vnd.apple.mpegurl", "#EXTM3U\n#EXTINF:1,\nseg.ts")
+            }
+        assertEquals(listOf(plain), source)
+        val dead = inspectEmbed(plain) { StreamProbe(false, "text/html", "<html>blocked</html>") }
         assertTrue(dead.isEmpty())
     }
 }

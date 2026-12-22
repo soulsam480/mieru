@@ -7,7 +7,7 @@ import cx.miruro.app.data.embed.VidrockKeyParser
 import cx.miruro.app.data.embed.VidrockResolver
 import cx.miruro.app.data.embed.VidrockStream
 import cx.miruro.app.data.embed.directEmbed
-import cx.miruro.app.data.embed.resolveMirrorSources
+import cx.miruro.app.data.embed.streamMirrorSources
 import java.security.GeneralSecurityException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -160,13 +160,15 @@ class VidrockLiveTest {
     private suspend fun healthyStreams(
         embedUrl: String,
         health: StreamHealthCheck
-    ): List<ResolvedEmbed> = resolveMirrorSources(
+    ): List<ResolvedEmbed> = streamMirrorSources(
         direct = true,
         fetchDirect = {
             resolveWithRetry(embedUrl).map { directEmbed(it, "VidRock") }
         },
         fetchWeb = { emptyList() },
-        health = { health.healthy(it) }
+        inspect = { candidates, emit ->
+            health.healthy(candidates).also { healthy -> healthy.forEach { emit(it) } }
+        }
     )
 
     /**

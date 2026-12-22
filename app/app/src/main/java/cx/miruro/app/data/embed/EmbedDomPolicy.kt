@@ -14,8 +14,52 @@ data class ServerSelect(
     val index: Int,
     val id: String,
     val name: String,
+    val className: String = "",
     val options: List<ServerOption>
 )
+
+/**
+ * Decides when a `<select>` option's playlist attribution window can close: after [quietMs]
+ * without another playlist request, bounded by [maxWaitMs] from the first request.
+ */
+internal class OptionAttributionPolicy(
+    private val quietMs: Long = DEFAULT_QUIET_MS,
+    private val maxWaitMs: Long = DEFAULT_MAX_WAIT_MS
+) {
+    private var firstAt = 0L
+    private var lastAt = 0L
+    private var active = false
+
+    /** Records a playlist request and returns how long the caller should wait before advancing. */
+    fun onPlaylist(now: Long): Long {
+        if (!active) {
+            active = true
+            firstAt = now
+        }
+        lastAt = now
+        return nextDelay(now)
+    }
+
+    fun shouldAdvance(now: Long): Boolean =
+        active && (now - lastAt >= quietMs || now - firstAt >= maxWaitMs)
+
+    fun nextDelay(now: Long): Long {
+        if (!active) return 0L
+        val due = minOf(lastAt + quietMs, firstAt + maxWaitMs)
+        return (due - now).coerceAtLeast(0L)
+    }
+
+    fun reset() {
+        firstAt = 0L
+        lastAt = 0L
+        active = false
+    }
+
+    private companion object {
+        const val DEFAULT_QUIET_MS = 250L
+        const val DEFAULT_MAX_WAIT_MS = 800L
+    }
+}
 
 /**
  * Pure policy for finding and driving the nested server list many embed pages put behind a
@@ -44,7 +88,8 @@ internal object EmbedDomPolicy {
             "var urlOption=opts.some(function(o){" +
             "return /^https?:|^\\/\\/|\\.m3u8|\\.mp4/i.test(o.value)});" +
             "if(looksServer||(opts.length>0&&urlOption)){" +
-            "out.push({index:i,id:s.id||'',name:s.name||'',options:opts});" +
+            "out.push({index:i,id:s.id||'',name:s.name||''," +
+            "className:((s.className||'')+''),options:opts});" +
             "}}" +
             "return out;" +
             "})()"
@@ -101,6 +146,7 @@ internal object EmbedDomPolicy {
                     ?: return@mapNotNull null,
                 id = (obj["id"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
                 name = (obj["name"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                className = (obj["className"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
                 options = options
             )
         }
@@ -124,7 +170,7 @@ internal object EmbedDomPolicy {
     }
 
     private fun looksLikeServerSelect(select: ServerSelect): Boolean {
-        val meta = "${select.id} ${select.name}"
+        val meta = "${select.id} ${select.name} ${select.className}"
         return SERVER_SELECT_NAME.containsMatchIn(meta)
     }
 
