@@ -11,9 +11,9 @@ import kotlinx.coroutines.coroutineScope
  * variants (and related media requests) are part of one source, not separate server rows; two
  * independent top-level playlists on a page without a server select are both kept.
  *
- * Any HLS candidate whose body cannot be fetched or is not a playlist makes classification
- * unavailable. In that case the conservative result is one captured candidate, never the whole
- * list, so variants cannot leak back as separate sources.
+ * Classification is per candidate: URLs referenced by a successfully parsed master are always
+ * dropped, labelled server options are preserved even when their body fetch fails, and only an
+ * ambiguous unlabelled group with incomplete classification is collapsed.
  */
 internal suspend fun keepTopLevelPlaylists(
     playlists: List<ResolvedEmbed>,
@@ -48,26 +48,59 @@ internal suspend fun keepTopLevelPlaylists(
                 .awaitAll()
         }
 
-    if (outcomes.any { it.second.needed && it.second.document == null }) {
-        return listOf(playlists.first())
-    }
-
     val referenced = HashSet<String>()
-    outcomes.forEach { (_, outcome) ->
-        outcome.document?.let { document ->
-            if (document.body.contains(MASTER_TAG, ignoreCase = true)) {
-                referenced += referencedPlaylistUrls(document.body, document.finalUrl)
-            }
+    val masterUrls = HashSet<String>()
+    val outcomesByUrl = HashMap<String, CandidateOutcome>()
+    outcomes.forEach { (playlist, outcome) ->
+        val key = canonicalPlaylistUrl(playlist.url)
+        outcomesByUrl[key] = outcome
+        val document = outcome.document ?: return@forEach
+        val refs = referencedPlaylistUrls(document.body, document.finalUrl)
+        if (refs.isNotEmpty()) {
+            masterUrls += key
+            referenced += refs
         }
     }
-    if (referenced.isEmpty()) return playlists
-    val kept = playlists.filterNot { canonicalPlaylistUrl(it.url) in referenced }
-    return kept.ifEmpty { listOf(playlists.first()) }
+
+    val nonReferenced = playlists.filterNot { canonicalPlaylistUrl(it.url) in referenced }
+    if (nonReferenced.isEmpty()) {
+        val masterRoot = playlists.firstOrNull { canonicalPlaylistUrl(it.url) in masterUrls }
+        return if (masterRoot == null) emptyList() else listOf(masterRoot)
+    }
+
+    val labelled = nonReferenced.filter { it.server.isNotBlank() }
+    val unlabelled = nonReferenced.filter { it.server.isBlank() }
+    val unlabelledAvailable =
+        unlabelled.filter { playlist ->
+            val outcome = outcomesByUrl[canonicalPlaylistUrl(playlist.url)]
+            outcome == null || !outcome.needed || outcome.document != null
+        }
+    val keptUnlabelled =
+        if (unlabelledAvailable.size == unlabelled.size) {
+            unlabelled
+        } else {
+            when {
+                unlabelledAvailable.isNotEmpty() -> unlabelledAvailable
+                labelled.isNotEmpty() -> emptyList()
+                else -> unlabelled.take(1)
+            }
+        }
+    val keptKeys = (labelled + keptUnlabelled).mapTo(HashSet()) { canonicalPlaylistUrl(it.url) }
+    return nonReferenced.filter { canonicalPlaylistUrl(it.url) in keptKeys }
 }
 
 private data class CandidateOutcome(val needed: Boolean, val document: PlaylistDocument?)
 
-internal fun isHlsPlaylistCandidate(url: String): Boolean = !url.contains(".mp4", ignoreCase = true)
+/** True unless the URL's path filename ends in `.mp4`; query and directory names are ignored. */
+internal fun isHlsPlaylistCandidate(url: String): Boolean {
+    val trimmed = url.trim()
+    val path =
+        runCatching { URI(trimmed).path }.getOrNull().orEmpty().ifBlank {
+            trimmed.substringBefore('?').substringBefore('#')
+        }
+    val fileName = path.substringAfterLast('/')
+    return !fileName.endsWith(".mp4", ignoreCase = true)
+}
 
 private fun isUsableHlsDocument(body: String): Boolean =
     body.trimStart('\uFEFF', ' ', '\n', '\r', '\t').startsWith("#EXTM3U", ignoreCase = true)

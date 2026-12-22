@@ -507,8 +507,7 @@ private class EmbedSession(
         if (values.size <= 1) return values
         return values.mapIndexed { index, embed ->
             if (embed.server.isBlank() && index > 0) {
-                val server = "Stream ${index + 1}"
-                embed.copy(provider = "${embed.provider} · $server", server = server)
+                embed.copy(provider = "${embed.provider} · Stream ${index + 1}")
             } else {
                 embed
             }

@@ -2,10 +2,12 @@ package cx.miruro.app
 
 import cx.miruro.app.data.embed.PlaylistDocument
 import cx.miruro.app.data.embed.ResolvedEmbed
+import cx.miruro.app.data.embed.isHlsPlaylistCandidate
 import cx.miruro.app.data.embed.keepTopLevelPlaylists
 import cx.miruro.app.data.embed.referencedPlaylistUrls
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,6 +50,16 @@ class EmbedPlaylistClassifierTest {
         1080/index.m3u8
         #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720
         /abs/720.m3u8
+        """
+            .trimIndent()
+
+    private val masterWithMediaAndIframe =
+        """
+        #EXTM3U
+        #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720
+        video/720.m3u8
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",URI="audio/en.m3u8"
+        #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,URI="iframe/index.m3u8"
         """
             .trimIndent()
 
@@ -176,22 +188,13 @@ class EmbedPlaylistClassifierTest {
     @Test
     fun media_and_iframe_uri_references_are_filtered() = runBlocking {
         val masterUrl = "https://cdn.example/master.m3u8"
-        val masterBody =
-            """
-            #EXTM3U
-            #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720
-            video/720.m3u8
-            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="English",URI="audio/en.m3u8"
-            #EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,URI="iframe/index.m3u8"
-            """
-                .trimIndent()
         val master = playlist(masterUrl)
         val video = playlist("https://cdn.example/video/720.m3u8")
         val audio = playlist("https://cdn.example/audio/en.m3u8")
         val iframe = playlist("https://cdn.example/iframe/index.m3u8")
         val docs =
             mapOf(
-                masterUrl to document(masterBody, masterUrl),
+                masterUrl to document(masterWithMediaAndIframe, masterUrl),
                 video.url to document(mediaPlaylist(), video.url),
                 audio.url to document(mediaPlaylist(), audio.url),
                 iframe.url to document(mediaPlaylist(), iframe.url)
@@ -200,8 +203,8 @@ class EmbedPlaylistClassifierTest {
         val result = keepTopLevelPlaylists(listOf(master, video, audio, iframe)) { docs[it.url] }
 
         assertEquals(listOf(masterUrl), result.map { it.url })
-        assertTrue(referencedPlaylistUrls(masterBody, masterUrl).contains(audio.url))
-        assertTrue(referencedPlaylistUrls(masterBody, masterUrl).contains(iframe.url))
+        assertTrue(referencedPlaylistUrls(masterWithMediaAndIframe, masterUrl).contains(audio.url))
+        assertTrue(referencedPlaylistUrls(masterWithMediaAndIframe, masterUrl).contains(iframe.url))
     }
 
     @Test
@@ -228,27 +231,176 @@ class EmbedPlaylistClassifierTest {
     }
 
     @Test
-    fun all_referenced_playlists_fall_back_to_first_not_all() = runBlocking {
-        val first = playlist("https://cdn.example/a.m3u8")
-        val second = playlist("https://cdn.example/b.m3u8")
-        val selfAndSecond =
+    fun all_referenced_returns_a_known_master_root_not_a_variant_first() = runBlocking {
+        val variant = playlist("https://cdn.example/a.m3u8")
+        val master = playlist("https://cdn.example/master.m3u8")
+        val selfAndVariant =
             """
             #EXTM3U
             #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720
             https://cdn.example/a.m3u8
             #EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=640x360
-            https://cdn.example/b.m3u8
+            https://cdn.example/master.m3u8
             """
                 .trimIndent()
         val docs =
             mapOf(
-                first.url to document(selfAndSecond, first.url),
-                second.url to document(mediaPlaylist(), second.url)
+                variant.url to document(mediaPlaylist(), variant.url),
+                master.url to document(selfAndVariant, master.url)
             )
 
-        val result = keepTopLevelPlaylists(listOf(first, second)) { docs[it.url] }
+        val result = keepTopLevelPlaylists(listOf(variant, master)) { docs[it.url] }
 
-        assertEquals(listOf(first), result)
+        assertEquals(listOf(master), result)
+    }
+
+    @Test
+    fun labelled_server_options_survive_failure_without_variant_leak() = runBlocking {
+        val novaMaster = playlist("https://cdn.example/nova/master.m3u8", server = "Nova")
+        val novaVariant =
+            playlist("https://cdn.example/nova/720p/index.m3u8", server = "Nova")
+        val atlas = playlist("https://cdn.example/atlas/stream.m3u8", server = "Atlas")
+        val docs =
+            mapOf(
+                novaMaster.url to document(masterRelative, novaMaster.url),
+                novaVariant.url to document(mediaPlaylist(), novaVariant.url)
+            )
+        val failures =
+            listOf<suspend (ResolvedEmbed) -> PlaylistDocument?>(
+                { null },
+                { error("transient timeout") },
+                { PlaylistDocument("<html>blocked</html>", it.url) },
+                { PlaylistDocument("", it.url) }
+            )
+
+        failures.forEach { failure ->
+            val result =
+                keepTopLevelPlaylists(listOf(novaMaster, novaVariant, atlas)) { source ->
+                    if (source.url == atlas.url) failure(source) else docs[source.url]
+                }
+
+            assertEquals(
+                listOf(novaMaster.url, atlas.url),
+                result.map { it.url }
+            )
+        }
+    }
+
+    @Test
+    fun a_failed_first_labelled_option_does_not_become_the_only_source() = runBlocking {
+        val atlas = playlist("https://cdn.example/atlas/stream.m3u8", server = "Atlas")
+        val novaMaster = playlist("https://cdn.example/nova/master.m3u8", server = "Nova")
+        val novaVariant =
+            playlist("https://cdn.example/nova/720p/index.m3u8", server = "Nova")
+        val docs =
+            mapOf(
+                novaMaster.url to document(masterRelative, novaMaster.url),
+                novaVariant.url to document(mediaPlaylist(), novaVariant.url)
+            )
+
+        val result =
+            keepTopLevelPlaylists(listOf(atlas, novaMaster, novaVariant)) { source ->
+                if (source.url == atlas.url) null else docs[source.url]
+            }
+
+        assertEquals(listOf(atlas.url, novaMaster.url), result.map { it.url })
+    }
+
+    @Test
+    fun two_independent_unlabelled_media_playlists_keep_the_healthy_one_on_failure() = runBlocking {
+        val first = playlist("https://cdn.example/first.m3u8")
+        val second = playlist("https://cdn.example/second.m3u8")
+
+        val secondFailed =
+            keepTopLevelPlaylists(listOf(first, second)) { source ->
+                if (source.url == first.url) {
+                    document(mediaPlaylist(), source.url)
+                } else {
+                    null
+                }
+            }
+        assertEquals(listOf(first), secondFailed)
+
+        val firstFailed =
+            keepTopLevelPlaylists(listOf(first, second)) { source ->
+                if (source.url == second.url) {
+                    document(mediaPlaylist(), source.url)
+                } else {
+                    null
+                }
+            }
+        assertEquals(listOf(second), firstFailed)
+    }
+
+    @Test
+    fun a_variant_before_its_master_is_dropped_and_healthy_source_survives() = runBlocking {
+        val variant = playlist("https://cdn.example/720p/index.m3u8")
+        val master = playlist("https://cdn.example/master.m3u8")
+        val separate = playlist("https://cdn.example/other.m3u8")
+        val docs =
+            mapOf(
+                variant.url to document(mediaPlaylist(), variant.url),
+                master.url to document(masterRelative, master.url),
+                separate.url to document(mediaPlaylist(), separate.url)
+            )
+
+        val result =
+            keepTopLevelPlaylists(listOf(variant, master, separate)) { docs[it.url] }
+
+        assertEquals(listOf(master, separate), result)
+    }
+
+    @Test
+    fun media_and_iframe_sibling_failure_preserves_labelled_sources() = runBlocking {
+        val novaMaster = playlist("https://cdn.example/nova/master.m3u8", server = "Nova")
+        val novaVideo = playlist("https://cdn.example/nova/video/720.m3u8", server = "Nova")
+        val novaAudio = playlist("https://cdn.example/nova/audio/en.m3u8", server = "Nova")
+        val novaIframe = playlist("https://cdn.example/nova/iframe/index.m3u8", server = "Nova")
+        val atlas = playlist("https://cdn.example/atlas/stream.m3u8", server = "Atlas")
+        val docs =
+            mapOf(
+                novaMaster.url to document(masterWithMediaAndIframe, novaMaster.url),
+                novaVideo.url to document(mediaPlaylist(), novaVideo.url),
+                novaAudio.url to document(mediaPlaylist(), novaAudio.url),
+                novaIframe.url to document(mediaPlaylist(), novaIframe.url)
+            )
+
+        val result =
+            keepTopLevelPlaylists(
+                listOf(novaMaster, novaVideo, novaAudio, novaIframe, atlas)
+            ) { source ->
+                if (source.url == atlas.url) null else docs[source.url]
+            }
+
+        assertEquals(listOf(novaMaster.url, atlas.url), result.map { it.url })
+    }
+
+    @Test
+    fun hls_urls_with_mp4_in_query_or_directory_still_classify() = runBlocking {
+        val masterUrl = "https://cdn.example/video.mp4/master.m3u8?fallback=a.mp4"
+        val variantUrl = "https://cdn.example/video.mp4/720p/index.m3u8?x=.mp4"
+        val master = playlist(masterUrl)
+        val variant = playlist(variantUrl)
+        val masterBody =
+            """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720
+            720p/index.m3u8?x=.mp4
+            """
+                .trimIndent()
+        val docs =
+            mapOf(
+                masterUrl to document(masterBody, masterUrl),
+                variantUrl to document(mediaPlaylist(), variantUrl)
+            )
+
+        val result = keepTopLevelPlaylists(listOf(master, variant)) { docs[it.url] }
+
+        assertEquals(listOf(master), result)
+        assertTrue(isHlsPlaylistCandidate(masterUrl))
+        assertTrue(isHlsPlaylistCandidate(variantUrl))
+        assertFalse(isHlsPlaylistCandidate("https://cdn.example/video.mp4?token=1"))
+        assertFalse(isHlsPlaylistCandidate("https://cdn.example/VIDEO.MP4#frag"))
     }
 
     @Test
