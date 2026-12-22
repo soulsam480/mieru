@@ -20,6 +20,8 @@ import cx.miruro.app.data.oneshows.MediaKind
 import cx.miruro.app.data.oneshows.OneShowsApi
 import cx.miruro.app.data.oneshows.SeasonInfo
 import cx.miruro.app.data.subtitles.OpenSubtitles
+import cx.miruro.app.data.subtitles.SubtitleRefresh
+import cx.miruro.app.data.subtitles.mergeSubtitleRefresh
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -82,6 +84,8 @@ class ShowDetailViewModel(
     private var detailJob: Job? = null
     private var seasonJob: Job? = null
     private var activeSession: ResolutionSession? = null
+    private val subtitleRefresh =
+        SubtitleRefresh(viewModelScope) { season, episode -> subtitlesFor(season, episode) }
 
     fun load(id: String) {
         mediaId = id
@@ -251,6 +255,8 @@ class ShowDetailViewModel(
         )
         val session = startSession(context, key, hit.caption, hit.untried, createEntry = false)
         publish(hit, season, episode, startMs, session)
+        // Cached tracks stay usable immediately; a background lookup fills or refreshes them.
+        refreshSubtitles(key, season, episode)
     }
 
     private suspend fun resolveFresh(
@@ -262,7 +268,7 @@ class ShowDetailViewModel(
         startedAt: Long
     ) {
         // Subtitles do not depend on the mirrors, so they load while the session runs.
-        val subtitles = viewModelScope.async { subtitlesFor(season, episode) }
+        val subtitles = subtitleRefresh.load(key, season, episode)
         try {
             val providers =
                 try {
@@ -340,16 +346,7 @@ class ShowDetailViewModel(
                 } catch (_: Exception) {
                     emptyList()
                 }
-            if (tracks.isNotEmpty()) {
-                ResolvedPlaybackCache.addSubtitles(key, tracks)
-                _state.update { current ->
-                    if (current.resolvedSeason == season && current.resolvedEpisode == episode) {
-                        current.copy(resolvedSubtitles = tracks)
-                    } else {
-                        current
-                    }
-                }
-            }
+            applySubtitles(key, season, episode, tracks)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (error: Exception) {
@@ -439,6 +436,33 @@ class ShowDetailViewModel(
                 episode = forEpisode
             )
         return tracks
+    }
+
+    /** Starts a shared background subtitle lookup; a second call for the same key reuses it. */
+    private fun refreshSubtitles(key: ResolvedPlaybackCache.Key, season: Int, episode: Int) {
+        subtitleRefresh.refresh(key, season, episode) { tracks ->
+            applySubtitles(key, season, episode, tracks)
+        }
+    }
+
+    /** Caches refreshed tracks and mirrors them into the detail state when still on that episode. */
+    private fun applySubtitles(
+        key: ResolvedPlaybackCache.Key,
+        season: Int,
+        episode: Int,
+        fetched: List<Subtitle>
+    ) {
+        val existing = ResolvedPlaybackCache.get(key)?.subtitles.orEmpty()
+        val merged = mergeSubtitleRefresh(existing, fetched)
+        if (merged.isEmpty() || merged == existing) return
+        ResolvedPlaybackCache.addSubtitles(key, merged)
+        _state.update { current ->
+            if (current.resolvedSeason == season && current.resolvedEpisode == episode) {
+                current.copy(resolvedSubtitles = merged)
+            } else {
+                current
+            }
+        }
     }
 
     fun resumeOnce(context: android.content.Context, target: ResumeTarget) {
