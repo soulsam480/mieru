@@ -14,6 +14,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 
+/** The outcome of one ranged GET: health decision plus the small body prefix we already read. */
+data class StreamProbe(
+    val healthy: Boolean = false,
+    val contentType: String? = null,
+    val prefix: String = ""
+)
+
 /**
  * A cheap proof that a playlist is still served. A dead mirror answers 403 and an expired signature
  * does too; one small ranged GET tells either from a live playlist without pulling the video.
@@ -29,28 +36,31 @@ class StreamHealthCheck {
             .build()
 
     suspend fun isHealthy(url: String, headers: Map<String, String> = emptyMap()): Boolean =
+        probe(url, headers).healthy
+
+    suspend fun probe(url: String, headers: Map<String, String> = emptyMap()): StreamProbe =
         suspendCancellableCoroutine { continuation ->
             val call =
                 try {
-                    client.newCall(request(url, headers))
+                    client.newCall(request(url, headers, PROBE_BYTES))
                 } catch (_: Exception) {
-                    if (continuation.isActive) continuation.resume(false)
+                    if (continuation.isActive) continuation.resume(StreamProbe())
                     return@suspendCancellableCoroutine
                 }
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(
                 object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        if (continuation.isActive) continuation.resume(false)
+                        if (continuation.isActive) continuation.resume(StreamProbe())
                     }
 
                     override fun onResponse(call: Call, response: Response) {
-                        val healthy =
+                        val probe =
                             runCatching {
                                 response.use { result ->
                                     val prefix =
                                         result.body.byteStream().use { stream ->
-                                            val bytes = ByteArray(PREFIX_BYTES)
+                                            val bytes = ByteArray(PROBE_BYTES)
                                             val read = stream.read(bytes)
                                             if (read > 0) {
                                                 bytes.copyOf(read).decodeToString()
@@ -58,18 +68,24 @@ class StreamHealthCheck {
                                                 ""
                                             }
                                         }
-                                    healthyResponse(
-                                        code = result.code,
-                                        contentType = result.header("Content-Type"),
-                                        prefix = prefix,
-                                        hlsLike =
-                                            isHlsLike(url) ||
-                                                isHlsLike(result.request.url.toString())
+                                    val contentType = result.header("Content-Type")
+                                    StreamProbe(
+                                        healthy =
+                                            healthyResponse(
+                                                code = result.code,
+                                                contentType = contentType,
+                                                prefix = prefix,
+                                                hlsLike =
+                                                    isHlsLike(url) ||
+                                                        isHlsLike(result.request.url.toString())
+                                            ),
+                                        contentType = contentType,
+                                        prefix = prefix
                                     )
                                 }
                             }
-                                .getOrDefault(false)
-                        if (continuation.isActive) continuation.resume(healthy)
+                                .getOrDefault(StreamProbe())
+                        if (continuation.isActive) continuation.resume(probe)
                     }
                 }
             )
@@ -84,10 +100,14 @@ class StreamHealthCheck {
             .map { it.first }
     }
 
-    internal fun request(url: String, headers: Map<String, String>): Request = Request.Builder()
+    internal fun request(
+        url: String,
+        headers: Map<String, String>,
+        rangeBytes: Int = PREFIX_BYTES
+    ): Request = Request.Builder()
         .url(url)
         .get()
-        .header("Range", "bytes=0-${PREFIX_BYTES - 1}")
+        .header("Range", "bytes=0-${rangeBytes - 1}")
         .header("Accept", "*/*")
         .apply {
             if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
@@ -100,6 +120,7 @@ class StreamHealthCheck {
     private companion object {
         const val TIMEOUT_SECONDS = 5L
         const val PREFIX_BYTES = 2048
+        const val PROBE_BYTES = 8192
     }
 }
 

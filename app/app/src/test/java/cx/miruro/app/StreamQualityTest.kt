@@ -1,0 +1,219 @@
+package cx.miruro.app
+
+import cx.miruro.app.data.embed.ResolvedEmbed
+import cx.miruro.app.data.embed.StreamProbe
+import cx.miruro.app.data.embed.inspectEmbed
+import cx.miruro.app.data.embed.parseHlsQualities
+import cx.miruro.app.data.embed.parseHlsVariants
+import cx.miruro.app.data.embed.parseJsonQualities
+import cx.miruro.app.data.embed.qualityDisplay
+import cx.miruro.app.data.embed.qualityLabel
+import cx.miruro.app.data.embed.qualityTier
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** HLS master variants, JSON quality lists and display labels, without Android or network. */
+class StreamQualityTest {
+
+    private val masterPlaylist =
+        """
+        #EXTM3U
+        #EXT-X-VERSION:3
+        #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS="avc1.4d401f,mp4a.40.2"
+        1080/index.m3u8
+        #EXT-X-STREAM-INF:RESOLUTION=1280x720,BANDWIDTH=2500000
+        /abs/720.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360
+        //cdn2.example/360.m3u8
+        """
+            .trimIndent()
+
+    private fun candidate(url: String = "https://cdn.example/master.m3u8") = ResolvedEmbed(
+        url = url,
+        headers = mapOf("Referer" to "https://vidrock.to/"),
+        provider = "Main 5 · Nova",
+        server = "Nova"
+    )
+
+    @Test
+    fun hls_master_variants_parse_and_resolve_relative_uris() {
+        val variants =
+            parseHlsVariants(masterPlaylist, "https://cdn.example/tv/73375/master.m3u8")
+
+        assertEquals(3, variants.size)
+        assertEquals("1080p", variants[0].label)
+        assertEquals(1080, variants[0].height)
+        assertEquals(1920, variants[0].width)
+        assertEquals(5_000_000, variants[0].bandwidth)
+        assertEquals(
+            "https://cdn.example/tv/73375/1080/index.m3u8",
+            variants[0].url
+        )
+        assertEquals("720p", variants[1].label)
+        assertEquals("https://cdn.example/abs/720.m3u8", variants[1].url)
+        assertEquals("360p", variants[2].label)
+        assertEquals("https://cdn2.example/360.m3u8", variants[2].url)
+    }
+
+    @Test
+    fun hls_metadata_qualities_filter_variants_without_resolution() {
+        val playlist =
+            """
+            #EXTM3U
+            #EXT-X-STREAM-INF:BANDWIDTH=1000000
+            fallback/index.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720
+            hd/index.m3u8
+            """
+                .trimIndent()
+
+        val qualities = parseHlsQualities(playlist, "https://cdn.example/master.m3u8")
+
+        assertEquals(listOf("720p"), qualities.map { it.label })
+        assertEquals(720, qualities.first().height)
+        assertTrue(qualities.first().url.isBlank())
+    }
+
+    @Test
+    fun resolution_labels_and_tiers_match_the_expected_names() {
+        assertEquals("1080p", qualityLabel(1080))
+        assertEquals("Full HD", qualityTier(1080))
+        assertEquals("720p", qualityLabel(720))
+        assertEquals("HD", qualityTier(720))
+        assertEquals("4K", qualityLabel(2160))
+        assertEquals("Ultra HD", qualityTier(2160))
+        assertEquals("Ultra HD", qualityTier(3840))
+        assertEquals("1080p · Full HD", qualityDisplay("1080p", 1080))
+        assertEquals("4K · Ultra HD", qualityDisplay(qualityLabel(2160), 2160))
+        assertNull(qualityTier(360))
+    }
+
+    @Test
+    fun json_quality_list_parses_resolution_and_resolves_urls() {
+        val body =
+            """
+            [
+              {"resolution":"1080p","url":"https://cdn.example/1080.m3u8"},
+              {"resolution":"720p","url":"/720.m3u8"},
+              {"resolution":"4K","url":"https://cdn.example/4k.m3u8"}
+            ]
+            """
+                .trimIndent()
+
+        val qualities = parseJsonQualities(body, "https://cdn.example/tv/155/index.m3u8")
+
+        assertEquals(listOf("1080p", "720p", "4K"), qualities.map { it.label })
+        assertEquals(
+            listOf(
+                "https://cdn.example/1080.m3u8",
+                "https://cdn.example/720.m3u8",
+                "https://cdn.example/4k.m3u8"
+            ),
+            qualities.map { it.url }
+        )
+        assertEquals(listOf(1080, 720, 2160), qualities.map { it.height })
+    }
+
+    @Test
+    fun malformed_or_empty_json_returns_no_qualities() {
+        assertTrue(parseJsonQualities("").isEmpty())
+        assertTrue(parseJsonQualities("[]").isEmpty())
+        assertTrue(parseJsonQualities("not json").isEmpty())
+        assertTrue(parseJsonQualities("[{bad").isEmpty())
+        assertTrue(parseJsonQualities("""[{"resolution":"1080p"}]""").isEmpty())
+
+        val noResolution = parseJsonQualities("""[{"url":"https://cdn.example/a.m3u8"}]""")
+        assertEquals(listOf("Quality 1"), noResolution.map { it.label })
+    }
+
+    @Test
+    fun inspect_expands_json_entries_and_health_checks_each_url() = runBlocking {
+        val base = candidate("https://cdn.example/tv/155/list")
+        val body =
+            """[{"resolution":"1080p","url":"https://cdn.example/1080.m3u8"},
+               {"resolution":"720p","url":"https://cdn.example/720.m3u8"}]"""
+        val probed = mutableListOf<String>()
+        val probes =
+            mapOf(
+                base.url to StreamProbe(true, "application/json", body),
+                "https://cdn.example/1080.m3u8" to
+                    StreamProbe(true, "application/vnd.apple.mpegurl", "#EXTM3U\n"),
+                "https://cdn.example/720.m3u8" to
+                    StreamProbe(true, "application/vnd.apple.mpegurl", "#EXTM3U\n")
+            )
+
+        val result =
+            inspectEmbed(base) { embed ->
+                probed += embed.url
+                probes[embed.url] ?: StreamProbe(false)
+            }
+
+        assertEquals(2, result.size)
+        assertEquals(listOf("1080p", "720p"), result.map { it.quality })
+        assertEquals(
+            listOf("Main 5 · Nova · 1080p", "Main 5 · Nova · 720p"),
+            result.map { it.provider }
+        )
+        assertEquals(listOf("1080p", "720p"), result.first().qualities.map { it.label })
+        assertEquals(2, result.first().qualities.map { it.url }.distinct().size)
+        assertTrue(
+            "every JSON entry must be health-checked",
+            probed.containsAll(
+                listOf("https://cdn.example/1080.m3u8", "https://cdn.example/720.m3u8")
+            )
+        )
+        assertEquals("Nova", result.first().server)
+        assertEquals("https://cdn.example/1080.m3u8", result.first().url)
+    }
+
+    @Test
+    fun inspect_drops_unhealthy_json_entries() = runBlocking {
+        val base = candidate("https://cdn.example/list")
+        val body =
+            """[{"resolution":"1080p","url":"https://cdn.example/1080.m3u8"},
+               {"resolution":"720p","url":"https://cdn.example/720.m3u8"}]"""
+        val probes =
+            mapOf(
+                base.url to StreamProbe(true, "application/json", body),
+                "https://cdn.example/1080.m3u8" to StreamProbe(false),
+                "https://cdn.example/720.m3u8" to
+                    StreamProbe(true, "application/vnd.apple.mpegurl", "#EXTM3U")
+            )
+
+        val result = inspectEmbed(base) { embed -> probes[embed.url] ?: StreamProbe(false) }
+
+        assertEquals(listOf("720p"), result.map { it.quality })
+    }
+
+    @Test
+    fun inspect_attaches_hls_qualities_and_drops_dead_urls() = runBlocking {
+        val base = candidate()
+        val healthy =
+            inspectEmbed(base) {
+                StreamProbe(true, "application/vnd.apple.mpegurl", masterPlaylist)
+            }
+        assertEquals(listOf("1080p", "720p", "360p"), healthy.single().qualities.map { it.label })
+        assertEquals(listOf(1080, 720, 360), healthy.single().qualities.map { it.height })
+        assertTrue(healthy.single().qualities.all { it.url.isBlank() })
+
+        val dead = inspectEmbed(base) { StreamProbe(false, "text/html", "<html>blocked</html>") }
+        assertTrue(dead.isEmpty())
+    }
+
+    @Test
+    fun malformed_or_empty_json_falls_back_to_the_original_candidate() = runBlocking {
+        val base = candidate()
+        val fallback =
+            inspectEmbed(base) { StreamProbe(true, "application/json", "[{broken") }
+        assertEquals(listOf(base), fallback)
+
+        val empty = inspectEmbed(base) { StreamProbe(true, "application/json", "[]") }
+        assertEquals(listOf(base), empty)
+
+        val dead = inspectEmbed(base) { StreamProbe(false, "application/json", "[{broken") }
+        assertTrue(dead.isEmpty())
+    }
+}

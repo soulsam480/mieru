@@ -1,0 +1,242 @@
+package cx.miruro.app
+
+import cx.miruro.app.data.embed.MirrorSource
+import cx.miruro.app.data.embed.ResolutionSession
+import cx.miruro.app.data.embed.ResolvedEmbed
+import cx.miruro.app.data.embed.ResolvedPlaybackCache
+import java.io.File
+import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Progressive resolution: first healthy emits early, later ones append, cancel stops the rest. */
+class ResolutionSessionTest {
+
+    private fun tempFile(name: String) = File(Files.createTempDirectory("session").toFile(), name)
+
+    private fun key(id: String = "show") = ResolvedPlaybackCache.Key(id, "TV", 1, 1)
+
+    private fun provider(label: String) =
+        MirrorSource(label = label, url = "https://$label.example/tv/1/1/1")
+
+    private fun embed(
+        label: String,
+        server: String = "",
+        url: String = "https://cdn.example/$label.m3u8"
+    ) = ResolvedEmbed(
+        url = url,
+        headers = emptyMap(),
+        provider = label,
+        server = server
+    )
+
+    private fun newSession(
+        key: ResolvedPlaybackCache.Key,
+        providers: List<MirrorSource>,
+        providerTimeoutMs: Long = 5_000L,
+        resolve: suspend (
+            MirrorSource,
+            suspend (ResolvedEmbed) -> Unit
+        ) -> List<ResolvedEmbed>
+    ) = ResolutionSession(
+        key = key,
+        caption = "S1 E1",
+        providers = providers,
+        resolveProvider = resolve,
+        maxConcurrent = 4,
+        staggerMs = 0L,
+        providerTimeoutMs = providerTimeoutMs
+    )
+
+    @Test(timeout = 10_000)
+    fun the_first_healthy_source_emits_before_slower_providers_finish() = runBlocking {
+        ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+        val k = key("progressive")
+        val releaseSlow = CompletableDeferred<Unit>()
+        val session =
+            newSession(k, listOf(provider("fast"), provider("slow"))) { source, emit ->
+                when (source.label) {
+                    "fast" -> {
+                        delay(30L)
+                        val stream = embed("Main 5 · Nova", server = "Nova")
+                        emit(stream)
+                        listOf(stream)
+                    }
+
+                    else -> {
+                        releaseSlow.await()
+                        val stream = embed("Main 5 · Atlas", server = "Atlas")
+                        emit(stream)
+                        listOf(stream)
+                    }
+                }
+            }
+
+        session.start()
+        val first =
+            withTimeout(2_000L) {
+                session.state.first { it.sources.isNotEmpty() }
+            }
+
+        assertEquals(listOf("Main 5 · Nova"), first.sources.map { it.stream.provider })
+        assertFalse("the slow provider must still be running", first.finished)
+        assertTrue(
+            "the slow provider should still be pending",
+            first.pending.any { it.label == "slow" }
+        )
+
+        releaseSlow.complete(Unit)
+        val done =
+            withTimeout(2_000L) {
+                session.state.first { it.finished && it.sources.size == 2 }
+            }
+
+        assertEquals(
+            listOf("Main 5 · Nova", "Main 5 · Atlas"),
+            done.sources.map { it.stream.provider }
+        )
+        assertTrue(done.pending.isEmpty())
+        assertEquals(
+            listOf("Main 5 · Nova", "Main 5 · Atlas"),
+            ResolvedPlaybackCache.get(k)!!.sources.map { it.stream.provider }
+        )
+        assertTrue(done.failed.isEmpty())
+    }
+
+    @Test(timeout = 10_000)
+    fun a_broken_provider_is_isolated_and_does_not_stop_others() = runBlocking {
+        ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+        val k = key("isolation")
+        val session =
+            newSession(
+                k,
+                listOf(provider("broken"), provider("good"))
+            ) { source, emit ->
+                if (source.label == "broken") error("upstream exploded")
+                val stream = embed("Good", server = "Nova")
+                emit(stream)
+                listOf(stream)
+            }
+
+        session.start()
+        val done =
+            withTimeout(2_000L) {
+                session.state.first { it.finished }
+            }
+
+        assertEquals(listOf("Good"), done.sources.map { it.stream.provider })
+        assertEquals(listOf("broken"), done.failed.map { it.label })
+        assertTrue(done.sources.isNotEmpty())
+    }
+
+    @Test(timeout = 10_000)
+    fun duplicate_sources_are_deduped_by_stable_identity() = runBlocking {
+        ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+        val k = key("dedupe")
+        val duplicate = embed("Main 5 · Nova", server = "Nova")
+        val sameLabelOtherUrl =
+            embed("Main 5 · Nova", server = "Nova", url = "https://cdn.example/other.m3u8")
+        val session =
+            newSession(k, listOf(provider("one"))) { _, emit ->
+                emit(duplicate)
+                emit(duplicate.copy())
+                emit(sameLabelOtherUrl)
+                listOf(duplicate, duplicate, sameLabelOtherUrl)
+            }
+
+        session.start()
+        val done =
+            withTimeout(2_000L) {
+                session.state.first { it.finished }
+            }
+
+        assertEquals(2, done.sources.size)
+        assertEquals(
+            2,
+            done.sources.map { it.stream.sourceId }.distinct().size
+        )
+    }
+
+    @Test(timeout = 10_000)
+    fun cancelling_the_session_cancels_in_flight_providers() = runBlocking {
+        ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+        val k = key("cancel")
+        val started = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        val session =
+            newSession(k, listOf(provider("slow"))) { _, _ ->
+                started.complete(Unit)
+                try {
+                    CompletableDeferred<Unit>().await()
+                    emptyList()
+                } finally {
+                    cancelled.complete(Unit)
+                }
+            }
+
+        session.start()
+        withTimeout(1_000L) { started.await() }
+        session.cancel()
+        withTimeout(1_000L) { cancelled.await() }
+        assertTrue(session.state.value.sources.isEmpty())
+    }
+
+    @Test(timeout = 10_000)
+    fun a_hung_provider_times_out_without_holding_the_session_open() = runBlocking {
+        ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+        val k = key("timeout")
+        val session =
+            newSession(
+                key = k,
+                providers = listOf(provider("hung")),
+                resolve = { _, _ ->
+                    delay(5_000L)
+                    emptyList()
+                },
+                providerTimeoutMs = 100L
+            )
+
+        session.start()
+        val done =
+            withTimeout(1_000L) {
+                session.state.first { it.finished }
+            }
+
+        assertTrue(done.sources.isEmpty())
+        assertEquals(listOf("hung"), done.failed.map { it.label })
+    }
+
+    @Test(timeout = 10_000)
+    fun finishing_a_mirror_with_no_sources_retires_it_from_untried() = runBlocking {
+        ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+        val k = key("settle")
+        val session =
+            newSession(k, listOf(provider("good"), provider("dead"))) { source, emit ->
+                if (source.label == "dead") {
+                    emptyList()
+                } else {
+                    val stream = embed("Good")
+                    emit(stream)
+                    listOf(stream)
+                }
+            }
+
+        session.start()
+        withTimeout(2_000L) {
+            session.state.first { it.finished && it.sources.isNotEmpty() }
+        }
+
+        val hit = ResolvedPlaybackCache.get(k)!!
+        assertTrue(
+            "the failed mirror was left in untried: ${hit.untried.map { it.label }}",
+            hit.untried.none { it.label == "dead" }
+        )
+    }
+}

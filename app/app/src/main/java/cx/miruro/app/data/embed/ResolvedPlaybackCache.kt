@@ -23,7 +23,10 @@ data class SourceStream(
     val stream: ResolvedEmbed,
     /** The embed page that produced this source; blank for entries written before ranking. */
     val origin: String = ""
-)
+) {
+    /** Stable identity across label duplicates; cache and player dedupe on this. */
+    val sourceId: String get() = stream.sourceId
+}
 
 /**
  * Resolved playlists keyed by what was played. Mirrors sign their URLs and they expire, so entries
@@ -91,7 +94,7 @@ object ResolvedPlaybackCache {
     fun put(key: Key, hit: Hit, now: Long = System.currentTimeMillis()) {
         synchronized(lock) {
             ensureLoaded(now)
-            entries[key] = now to hit
+            entries[key] = now to hit.copy(sources = dedupeSources(hit.sources))
             while (entries.size > MAX_ENTRIES) {
                 val oldest = entries.entries.minByOrNull { it.value.first } ?: break
                 entries.remove(oldest.key)
@@ -106,17 +109,27 @@ object ResolvedPlaybackCache {
         synchronized(lock) {
             ensureLoaded(now)
             val (resolvedAt, hit) = entries[key] ?: return
-            if (hit.sources.any { it.label == source.label }) return
+            if (hit.sources.any { it.stream.sourceId == source.stream.sourceId }) return
             entries[key] =
                 resolvedAt to
                 hit.copy(
                     sources = hit.sources + source,
-                    untried =
-                        hit.untried.filterNot {
-                            it.label == source.label ||
-                                (source.origin.isNotBlank() && it.url == source.origin)
-                        }
+                    untried = retireUntried(hit.untried, source)
                 )
+            persist()
+            _revision.update { it + 1 }
+        }
+    }
+
+    /** Removes one mirror from the untried list once it resolved, failed, or was already cached. */
+    fun settleOrigin(key: Key, origin: String, now: Long = System.currentTimeMillis()) {
+        if (origin.isBlank()) return
+        synchronized(lock) {
+            ensureLoaded(now)
+            val (resolvedAt, hit) = entries[key] ?: return
+            val untried = hit.untried.filterNot { it.url == origin }
+            if (untried.size == hit.untried.size) return
+            entries[key] = resolvedAt to hit.copy(untried = untried)
             persist()
             _revision.update { it + 1 }
         }
@@ -142,13 +155,23 @@ object ResolvedPlaybackCache {
      * entry: a transient blip must not force a full re-resolve, and the source may work later.
      */
     fun demote(key: Key, label: String, now: Long = System.currentTimeMillis()): SourceStream? =
+        moveToEnd(key, now) { it.label == label }
+
+    /** Identity-based demote for sources whose readable labels can repeat across servers. */
+    fun demoteSource(
+        key: Key,
+        sourceId: String,
+        now: Long = System.currentTimeMillis()
+    ): SourceStream? = moveToEnd(key, now) { it.stream.sourceId == sourceId }
+
+    private fun moveToEnd(key: Key, now: Long, match: (SourceStream) -> Boolean): SourceStream? =
         synchronized(lock) {
             ensureLoaded(now)
             val (resolvedAt, hit) = entries[key] ?: return null
-            val source = hit.sources.firstOrNull { it.label == label } ?: return null
+            val source = hit.sources.firstOrNull(match) ?: return null
             entries[key] =
                 resolvedAt to
-                hit.copy(sources = hit.sources.filterNot { it.label == label } + source)
+                hit.copy(sources = hit.sources.filterNot(match) + source)
             persist()
             _revision.update { it + 1 }
             source
@@ -161,6 +184,19 @@ object ResolvedPlaybackCache {
             persist()
             _revision.update { it + 1 }
         }
+    }
+
+    private fun retireUntried(
+        untried: List<MirrorSource>,
+        source: SourceStream
+    ): List<MirrorSource> = untried.filterNot { mirror ->
+        mirror.label == source.label ||
+            (source.origin.isNotBlank() && mirror.url == source.origin)
+    }
+
+    private fun dedupeSources(sources: List<SourceStream>): List<SourceStream> {
+        val seen = HashSet<String>()
+        return sources.filter { source -> seen.add(source.stream.sourceId) }
     }
 
     private fun ensureLoaded(now: Long) {

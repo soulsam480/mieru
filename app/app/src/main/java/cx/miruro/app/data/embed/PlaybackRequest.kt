@@ -11,13 +11,17 @@ fun ResolvedEmbed.asStream(subtitles: List<Subtitle> = emptyList()): ResolvedStr
         headers = headers,
         subtitles = subtitles,
         provider = provider,
-        server = "embed"
+        server = server.ifBlank { "embed" },
+        language = language,
+        flag = flag,
+        quality = quality,
+        qualities = qualities
     )
 
 /**
  * Everything the player needs for a stream the app resolved itself: the playlist, the caption to
- * show, where to start, the mirrors still worth trying, and the catalogue entry to record
- * progress against.
+ * show, where to start, every source already resolved, the mirrors still worth trying, and the
+ * catalogue entry to record progress against.
  */
 data class PlaybackRequest(
     val stream: ResolvedEmbed,
@@ -29,8 +33,12 @@ data class PlaybackRequest(
     val season: Int,
     val episode: Int,
     val startMs: Long = 0L,
+    /** Every source known when playback starts; [stream] is the first playable one. */
+    val sources: List<SourceStream> = emptyList(),
     /** Mirrors the player resolves in the background to fill the Source sheet. */
     val alternates: List<MirrorSource> = emptyList(),
+    /** Progressive resolution that keeps appending sources after the handoff. */
+    val session: ResolutionSession? = null,
     val subtitles: List<Subtitle> = emptyList()
 ) {
     val cacheKey: ResolvedPlaybackCache.Key

@@ -1,5 +1,6 @@
 package cx.miruro.app.data
 
+import cx.miruro.app.data.embed.StreamQuality
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -156,10 +157,17 @@ data class ResolvedStream(
     val headers: Map<String, String>,
     val subtitles: List<Subtitle>,
     val provider: String,
-    val server: String
+    val server: String,
+    val language: String = "",
+    val flag: String = "",
+    val quality: String = "",
+    val qualities: List<StreamQuality> = emptyList()
 ) {
     val isProgressive: Boolean
         get() = mimeHint == "mp4" || url.contains(".mp4", ignoreCase = true)
+
+    /** Stable source identity; a display label alone can collide between servers. */
+    val sourceId: String get() = "$provider|$server|$url"
 }
 
 // ---------- local progress ----------
