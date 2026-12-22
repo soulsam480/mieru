@@ -45,6 +45,7 @@ import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.StyleStore
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.demoteFailedSource
+import cx.miruro.app.data.subtitles.SubtitleLanguages
 import cx.miruro.app.data.windowAt
 import kotlinx.coroutines.delay
 
@@ -293,22 +294,35 @@ fun PlayerScreen(
         // An explicit pick wins: it names one track, this loop only names a language.
         if (chrome.selectedText != null) return@LaunchedEffect
 
+        val available =
+            controller.textGroups.flatMap { group ->
+                (0 until group.length).mapNotNull { index ->
+                    group.getTrackFormat(index).language
+                }
+            }
+        val chosen = SubtitleLanguages.chooseLanguage(available, language)
         // Pick the track that matches the language, not track 0 of whatever group contains it:
         // HLS providers can pack every language into one group, which is how Arabic got selected
         // on an English default.
         val match =
-            controller.textGroups.firstNotNullOfOrNull { group ->
-                (0 until group.length)
-                    .firstOrNull { index ->
-                        group.getTrackFormat(index).language?.lowercase()?.startsWith(language) ==
-                            true
-                    }
-                    ?.let { index -> group to index }
+            if (chosen == null) {
+                null
+            } else {
+                controller.textGroups.firstNotNullOfOrNull { group ->
+                    (0 until group.length)
+                        .firstOrNull { index ->
+                            SubtitleLanguages.matches(
+                                group.getTrackFormat(index).language,
+                                chosen
+                            )
+                        }
+                        ?.let { index -> group to index }
+                }
             }
         android.util.Log.d(
             "MiruroPlayer",
-            "subtitle effect: language=$language groups=${controller.textGroups.size} " +
-                "match=${match != null}"
+            "subtitle effect: language=$language chosen=$chosen " +
+                "groups=${controller.textGroups.size} match=${match != null}"
         )
         if (match != null) {
             controller.useTextGroup(match.first, match.second)

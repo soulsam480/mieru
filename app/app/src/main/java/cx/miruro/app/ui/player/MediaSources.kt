@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.source.MediaSource
 import cx.miruro.app.data.Http
 import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.Subtitle
+import cx.miruro.app.data.subtitles.SubtitleLanguages
 
 /**
  * Builds an ExoPlayer [MediaSource] that carries the provider's required request headers.
@@ -61,7 +62,7 @@ internal object MediaSources {
         MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.file))
             .setMimeType(subtitleMimeType(subtitle))
             .setLanguage(subtitle.language)
-            .setLabel(subtitle.label ?: subtitle.language)
+            .setLabel(SubtitleLanguages.cleanLabel(subtitle.language, subtitle.label))
             .setSelectionFlags(if (subtitle.isDefault) C.SELECTION_FLAG_DEFAULT else 0)
             .build()
 }

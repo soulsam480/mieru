@@ -16,6 +16,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import cx.miruro.app.data.ResolvedStream
+import cx.miruro.app.data.subtitles.SubtitleLanguages
 
 /** A selected track, described well enough to find it again in a rebuilt media source. */
 internal data class TrackChoice(
@@ -197,7 +198,7 @@ internal class PlayerController(context: Context) {
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
-                .setPreferredTextLanguage(PREFERRED_SUBTITLE_LANGUAGE)
+                .setPreferredTextLanguage(SubtitleLanguages.preferred())
                 .setSelectUndeterminedTextLanguage(true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .build()
@@ -400,7 +401,6 @@ internal class PlayerController(context: Context) {
     }
 
     private companion object {
-        const val PREFERRED_SUBTITLE_LANGUAGE = "en"
         const val MIN_RESUME_MS = 1_500L
     }
 }

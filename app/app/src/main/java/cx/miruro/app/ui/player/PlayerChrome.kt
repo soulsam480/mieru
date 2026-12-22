@@ -56,6 +56,7 @@ import cx.miruro.app.data.embed.qualityDisplayLabel
 import cx.miruro.app.data.embed.qualityLabel
 import cx.miruro.app.data.embed.qualityTier
 import cx.miruro.app.data.embed.sourceSupportingText
+import cx.miruro.app.data.subtitles.SubtitleLanguages
 
 internal enum class PlayerSheet {
     None,
@@ -69,10 +70,12 @@ internal enum class PlayerSheet {
 
 /** Transient chrome state: visibility, which sheet is open, chosen tracks. */
 @Stable
-internal class PlayerChromeState {
+internal class PlayerChromeState(
+    preferredSubtitleLanguage: String = SubtitleLanguages.preferred()
+) {
     var visible by mutableStateOf(true)
     var openSheet by mutableStateOf(PlayerSheet.None)
-    var subtitleLanguage by mutableStateOf<String?>(DEFAULT_SUBTITLE_LANGUAGE)
+    var subtitleLanguage by mutableStateOf<String?>(preferredSubtitleLanguage)
 
     /**
      * The track the viewer picked, as track-group id and index: ExoPlayer rebuilds the group
@@ -244,6 +247,16 @@ internal fun PlayerSheets(
             }
 
             PlayerSheet.Subtitles -> SheetContent("Subtitles") {
+                val activeLanguage =
+                    chrome.subtitleLanguage?.let { language ->
+                        val available =
+                            controller.textGroups.flatMap { group ->
+                                (0 until group.length).mapNotNull { index ->
+                                    group.getTrackFormat(index).language
+                                }
+                            }
+                        SubtitleLanguages.chooseLanguage(available, language)
+                    }
                 SheetRow(
                     label = "Subtitle style",
                     supporting = "${style.size} · ${style.color} · ${style.background} background",
@@ -273,9 +286,18 @@ internal fun PlayerSheets(
                             selected =
                                 chrome.selectedText?.let { (groupId, picked) ->
                                     group.mediaTrackGroup.id == groupId && picked == index
-                                } ?: chrome.subtitleLanguage.equals(format.language, true),
+                                } ?: (
+                                    activeLanguage != null &&
+                                        SubtitleLanguages.matches(
+                                            format.language,
+                                            activeLanguage
+                                        )
+                                    ),
                             onClick = {
-                                chrome.subtitleLanguage = format.language ?: label
+                                chrome.subtitleLanguage =
+                                    SubtitleLanguages.normalize(format.language)
+                                        ?: format.language?.takeIf { it.isNotBlank() }
+                                        ?: label
                                 chrome.selectedText = group.mediaTrackGroup.id to index
                                 controller.useTextGroup(group, index)
                                 dismiss()
@@ -575,70 +597,17 @@ internal fun PauseGlyph() {
     }
 }
 
-private fun subtitleLabel(format: Format): String {
-    val code = format.language
-    return languageName(code) ?: code?.uppercase() ?: format.label ?: "Track"
-}
+private fun subtitleLabel(format: Format): String =
+    SubtitleLanguages.cleanLabel(format.language, format.label)
 
 internal fun audioLabel(language: String?, label: String?): String =
     languageName(language) ?: label ?: "Track"
 
-/** "eng", "en" and "hbs-hrv" all get a readable name; unknown codes stay as they are. */
-internal fun languageName(code: String?): String? {
-    val languageTag = code?.lowercase() ?: return null
-    val tag = languageTag.substringBefore('-').takeIf { it.isNotBlank() } ?: return null
-    ISO_639_2[tag]?.let { return it }
-    val name = java.util.Locale.forLanguageTag(languageTag).getDisplayName(java.util.Locale.ENGLISH)
-    return name.takeIf { it.isNotBlank() && !it.equals(languageTag, ignoreCase = true) }
-}
-
-/** The three-letter languages OpenSubtitles returns that Android does not resolve on its own. */
-private val ISO_639_2 =
-    mapOf(
-        "fre" to "French",
-        "fra" to "French",
-        "ger" to "German",
-        "deu" to "German",
-        "dut" to "Dutch",
-        "nld" to "Dutch",
-        "cze" to "Czech",
-        "ces" to "Czech",
-        "gre" to "Greek",
-        "ell" to "Greek",
-        "rum" to "Romanian",
-        "ron" to "Romanian",
-        "chi" to "Chinese",
-        "zho" to "Chinese",
-        "may" to "Malay",
-        "msa" to "Malay",
-        "per" to "Persian",
-        "fas" to "Persian",
-        "ice" to "Icelandic",
-        "isl" to "Icelandic",
-        "baq" to "Basque",
-        "eus" to "Basque",
-        "wel" to "Welsh",
-        "cym" to "Welsh",
-        "arm" to "Armenian",
-        "hye" to "Armenian",
-        "geo" to "Georgian",
-        "kat" to "Georgian",
-        "mac" to "Macedonian",
-        "mkd" to "Macedonian",
-        "alb" to "Albanian",
-        "sqi" to "Albanian",
-        "srp" to "Serbian",
-        "hrv" to "Croatian",
-        "slv" to "Slovenian",
-        "slk" to "Slovak",
-        "slo" to "Slovak",
-        "pob" to "Portuguese (Brazil)"
-    )
+/** Readable name for two- and three-letter codes; null when the code is unknown. */
+internal fun languageName(code: String?): String? = SubtitleLanguages.displayName(code)
 
 private fun videoLabel(format: Format): String =
     format.height.takeIf { it > 0 }?.let { qualityLabel(it) } ?: format.label ?: "Track"
-
-private const val DEFAULT_SUBTITLE_LANGUAGE = "en"
 
 @Composable
 private fun SectionLabel(text: String) {
