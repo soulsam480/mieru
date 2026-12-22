@@ -21,6 +21,9 @@ data class ServerSelect(
 /**
  * Decides when a `<select>` option's playlist attribution window can close: after [quietMs]
  * without another playlist request, bounded by [maxWaitMs] from the first request.
+ *
+ * WebView request interception cannot carry a page-side generation token, so a request delayed
+ * beyond the bounded window remains an accepted attribution edge rather than a correctness bug.
  */
 internal class OptionAttributionPolicy(
     private val quietMs: Long = DEFAULT_QUIET_MS,

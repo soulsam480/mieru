@@ -2,6 +2,7 @@ package cx.miruro.app.data.embed
 
 import cx.miruro.app.data.Http
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlinx.coroutines.async
@@ -63,13 +64,7 @@ class StreamHealthCheck {
                             response.use { result ->
                                 val prefix =
                                     result.body.byteStream().use { stream ->
-                                        val bytes = ByteArray(rangeBytes)
-                                        val read = stream.read(bytes)
-                                        if (read > 0) {
-                                            bytes.copyOf(read).decodeToString()
-                                        } else {
-                                            ""
-                                        }
+                                        readBoundedText(stream, rangeBytes)
                                     }
                                 val contentType = result.header("Content-Type")
                                 StreamProbe(
@@ -122,9 +117,25 @@ class StreamHealthCheck {
 
     private companion object {
         const val TIMEOUT_SECONDS = 5L
-        const val PREFIX_BYTES = 2048
-        const val PROBE_BYTES = 8192
+        const val PREFIX_BYTES = HEALTH_PREFIX_BYTES
+        const val PROBE_BYTES = METADATA_PROBE_BYTES
     }
+}
+
+internal const val HEALTH_PREFIX_BYTES = 2048
+internal const val METADATA_PROBE_BYTES = 32 * 1024
+
+/** Reads up to [cap] bytes, looping over fragmented responses rather than trusting one read. */
+internal fun readBoundedText(stream: InputStream, cap: Int): String {
+    if (cap <= 0) return ""
+    val bytes = ByteArray(cap)
+    var total = 0
+    while (total < cap) {
+        val read = stream.read(bytes, total, cap - total)
+        if (read <= 0) break
+        total += read
+    }
+    return if (total > 0) bytes.copyOf(total).decodeToString() else ""
 }
 
 /**

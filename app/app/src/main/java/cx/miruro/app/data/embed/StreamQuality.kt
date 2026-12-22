@@ -1,5 +1,6 @@
 package cx.miruro.app.data.embed
 
+import cx.miruro.app.data.ResolvedStream
 import java.net.URI
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -50,6 +51,45 @@ internal fun qualityDisplay(label: String, height: Int = 0): String {
     val tier = qualityTier(height) ?: return label
     return if (label.isBlank()) tier else "$label · $tier"
 }
+
+internal fun qualityDisplayLabel(label: String, height: Int): String {
+    val tier = qualityTier(height) ?: return label
+    return if (label.contains(tier, ignoreCase = true)) label else "$label · $tier"
+}
+
+/** Resolution labels whose URLs are available as options; blank URLs are HLS master variants. */
+internal fun availableResolutionLabels(
+    qualities: List<StreamQuality>,
+    availableUrls: Set<String>
+): List<String> = qualities
+    .filter { quality ->
+        quality.label.isNotBlank() &&
+            (quality.url.isBlank() || quality.url in availableUrls)
+    }
+    .map { it.label }
+    .distinct()
+
+internal fun sourceSupportingText(
+    stream: ResolvedStream,
+    subtitleCount: Int,
+    availableUrls: Set<String> = emptySet()
+): String = buildList {
+    if (stream.flag.isNotBlank()) add(stream.flag)
+    if (stream.language.isNotBlank()) add(stream.language)
+    val resolutions = availableResolutionLabels(stream.qualities, availableUrls)
+    if (resolutions.isNotEmpty()) {
+        add(resolutions.joinToString(" / "))
+    } else if (stream.quality.isNotBlank()) {
+        add(stream.quality)
+    }
+    add(
+        when (subtitleCount) {
+            0 -> "no subtitles"
+            1 -> "1 subtitle track"
+            else -> "$subtitleCount subtitle tracks"
+        }
+    )
+}.joinToString(" · ")
 
 /** Parses "1920x1080", "1080p", "1080", "4K" and "UHD" into a display label and height. */
 internal fun parseResolution(raw: String): Pair<String, Int>? {

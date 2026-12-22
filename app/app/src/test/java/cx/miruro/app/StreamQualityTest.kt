@@ -1,7 +1,10 @@
 package cx.miruro.app
 
+import cx.miruro.app.data.embed.METADATA_PROBE_BYTES
 import cx.miruro.app.data.embed.ResolvedEmbed
 import cx.miruro.app.data.embed.StreamProbe
+import cx.miruro.app.data.embed.StreamQuality
+import cx.miruro.app.data.embed.asStream
 import cx.miruro.app.data.embed.inspectEmbed
 import cx.miruro.app.data.embed.parseHlsQualities
 import cx.miruro.app.data.embed.parseHlsVariants
@@ -9,6 +12,10 @@ import cx.miruro.app.data.embed.parseJsonQualities
 import cx.miruro.app.data.embed.qualityDisplay
 import cx.miruro.app.data.embed.qualityLabel
 import cx.miruro.app.data.embed.qualityTier
+import cx.miruro.app.data.embed.readBoundedText
+import cx.miruro.app.data.embed.sourceSupportingText
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -283,5 +290,101 @@ class StreamQualityTest {
         assertEquals(listOf(plain), source)
         val dead = inspectEmbed(plain) { StreamProbe(false, "text/html", "<html>blocked</html>") }
         assertTrue(dead.isEmpty())
+    }
+
+    @Test
+    fun fragmented_metadata_reads_fill_the_cap_and_parse_large_json_quality_lists() = runBlocking {
+        val entries =
+            (1..40).joinToString(",") { index ->
+                """{"resolution":"1080p","url":"https://cdn.example/$index/${"a".repeat(
+                    220
+                )}.m3u8"}"""
+            }
+        val body = "[$entries]"
+        assertTrue("fixture must exceed the old 8 KB cap", body.length > 8192)
+
+        val bytes = body.toByteArray()
+        val fragmented =
+            object : InputStream() {
+                private var offset = 0
+                private val chunkSizes = intArrayOf(1, 7, 1024, 3, 4096, 13)
+
+                override fun read(): Int =
+                    if (offset < bytes.size) bytes[offset++].toInt() and 0xff else -1
+
+                override fun read(buffer: ByteArray, off: Int, len: Int): Int {
+                    if (offset >= bytes.size) return -1
+                    val size = chunkSizes[offset % chunkSizes.size]
+                    val count = minOf(size, len, bytes.size - offset)
+                    bytes.copyInto(buffer, off, offset, offset + count)
+                    offset += count
+                    return count
+                }
+            }
+
+        val text = readBoundedText(fragmented, METADATA_PROBE_BYTES)
+
+        assertEquals(body, text)
+        assertEquals(5, readBoundedText(ByteArrayInputStream(ByteArray(20)), 5).length)
+
+        val base = candidate("https://cdn.example/list")
+        val result =
+            inspectEmbed(base) { embed ->
+                if (embed.url == base.url) {
+                    StreamProbe(true, "application/json", text)
+                } else {
+                    StreamProbe(true, "application/vnd.apple.mpegurl", "#EXTM3U\n")
+                }
+            }
+
+        assertEquals(40, result.size)
+        assertEquals(40, result.map { it.url }.distinct().size)
+    }
+
+    @Test
+    fun source_supporting_text_hides_dead_resolution_urls() {
+        val healthyUrl = "https://cdn.example/1080.m3u8"
+        val deadUrl = "https://cdn.example/720.m3u8"
+        val jsonSource =
+            ResolvedEmbed(
+                url = healthyUrl,
+                headers = emptyMap(),
+                provider = "Main 5 · Nova · 1080p",
+                server = "Nova",
+                language = "English",
+                flag = "🇺🇸",
+                quality = "1080p",
+                qualities =
+                    listOf(
+                        StreamQuality("1080p", url = healthyUrl, height = 1080),
+                        StreamQuality("720p", url = deadUrl, height = 720)
+                    )
+            ).asStream()
+
+        val supporting = sourceSupportingText(jsonSource, 1, setOf(healthyUrl))
+
+        assertTrue(supporting.contains("1080p"))
+        assertFalse(
+            "a dead quality URL must not appear in the Sources row",
+            supporting.contains("720p")
+        )
+        assertTrue(supporting.contains("English"))
+        assertTrue(supporting.contains("🇺🇸"))
+
+        val hlsSource =
+            ResolvedEmbed(
+                url = "https://cdn.example/master.m3u8",
+                headers = emptyMap(),
+                provider = "Main 5 · Nova",
+                server = "Nova",
+                qualities =
+                    listOf(
+                        StreamQuality("1080p", height = 1080),
+                        StreamQuality("720p", height = 720)
+                    )
+            ).asStream()
+        val hlsSupporting =
+            sourceSupportingText(hlsSource, 0, setOf("https://cdn.example/master.m3u8"))
+        assertTrue(hlsSupporting.contains("1080p / 720p"))
     }
 }

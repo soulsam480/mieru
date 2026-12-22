@@ -14,23 +14,14 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import cx.miruro.app.data.Http
 import cx.miruro.app.data.canonicalSourceId
-import java.io.IOException
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
 
 /** A playlist the embed page asked for, plus the headers it sent to get it. */
 @Serializable
@@ -59,6 +50,8 @@ data class ResolvedEmbed(
  * options when the page has one, and tears itself down once bounded collection finishes.
  */
 class EmbedResolver {
+
+    private val playlistFetcher = PlaylistBodyFetcher()
 
     suspend fun resolve(
         context: Context,
@@ -152,81 +145,17 @@ class EmbedResolver {
                 }
             }
         if (raw.size <= 1) return raw
-        return keepTopLevelPlaylists(raw) { playlist -> fetchPlaylistBody(playlist) }
+        return keepTopLevelPlaylists(raw) { playlist -> playlistFetcher.fetch(playlist) }
     }
-
-    /** Reads a captured playlist body so variants of a master are not kept as separate sources. */
-    private suspend fun fetchPlaylistBody(playlist: ResolvedEmbed): String? =
-        suspendCancellableCoroutine { continuation ->
-            val request =
-                try {
-                    Request.Builder()
-                        .url(playlist.url)
-                        .get()
-                        .header("Accept", "*/*")
-                        .apply {
-                            if (playlist.headers.keys.none { it.equals("User-Agent", true) }) {
-                                header("User-Agent", Http.UA)
-                            }
-                            playlist.headers.forEach { (name, value) -> header(name, value) }
-                        }
-                        .build()
-                } catch (_: Exception) {
-                    if (continuation.isActive) continuation.resume(null)
-                    return@suspendCancellableCoroutine
-                }
-            val call = playlistClient.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(
-                object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        if (continuation.isActive) continuation.resume(null)
-                    }
-
-                    override fun onResponse(call: Call, response: Response) {
-                        val body =
-                            runCatching {
-                                response.use { result ->
-                                    if (!result.isSuccessful) {
-                                        null
-                                    } else {
-                                        result.body.byteStream().use { stream ->
-                                            val bytes = ByteArray(MAX_PLAYLIST_BODY_BYTES)
-                                            var total = 0
-                                            while (total < bytes.size) {
-                                                val read =
-                                                    stream.read(bytes, total, bytes.size - total)
-                                                if (read <= 0) break
-                                                total += read
-                                            }
-                                            bytes.copyOf(total).decodeToString()
-                                        }
-                                    }
-                                }
-                            }
-                                .getOrNull()
-                        if (continuation.isActive) continuation.resume(body)
-                    }
-                }
-            )
-        }
 
     private companion object {
         const val TAG = "EmbedResolver"
         const val DEFAULT_TIMEOUT_MS = 15_000L
-        const val MAX_PLAYLIST_BODY_BYTES = 64 * 1024
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/156.0.0.0 Mobile Safari/537.36"
 
         val webViews = Semaphore(2)
-        val playlistClient =
-            OkHttpClient.Builder()
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
-                .callTimeout(6, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(false)
-                .build()
 
         fun isPlaylist(url: String): Boolean {
             val lower = url.lowercase()

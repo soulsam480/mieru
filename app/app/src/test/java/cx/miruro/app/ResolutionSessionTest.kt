@@ -9,6 +9,7 @@ import cx.miruro.app.data.embed.appendEmbedOptions
 import cx.miruro.app.data.embed.initialEmbedOptions
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -43,6 +44,7 @@ class ResolutionSessionTest {
     private fun newSession(
         key: ResolvedPlaybackCache.Key,
         providers: List<MirrorSource>,
+        maxConcurrent: Int = 4,
         providerTimeoutMs: Long = 5_000L,
         resolve: suspend (
             MirrorSource,
@@ -53,7 +55,7 @@ class ResolutionSessionTest {
         caption = "S1 E1",
         providers = providers,
         resolveProvider = resolve,
-        maxConcurrent = 4,
+        maxConcurrent = maxConcurrent,
         staggerMs = 0L,
         providerTimeoutMs = providerTimeoutMs
     )
@@ -205,6 +207,77 @@ class ResolutionSessionTest {
             assertEquals(expectedId, options.single().sourceId)
             assertEquals(options, appendEmbedOptions(options, done.sources, emptyList()))
         }
+
+    @Test(timeout = 10_000)
+    fun bounded_concurrency_limits_parallel_providers_and_finishes_every_provider() = runBlocking {
+        ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+        val active = AtomicInteger(0)
+        val maxActive = AtomicInteger(0)
+        val providers = (1..4).map { provider("p$it") }
+        val session =
+            newSession(
+                key = key("bounded"),
+                providers = providers,
+                maxConcurrent = 2
+            ) { source, emit ->
+                val nowActive = active.incrementAndGet()
+                maxActive.updateAndGet { maxOf(it, nowActive) }
+                try {
+                    delay(80L)
+                    val stream = embed(source.label)
+                    emit(stream)
+                    listOf(stream)
+                } finally {
+                    active.decrementAndGet()
+                }
+            }
+
+        session.start()
+        val done =
+            withTimeout(2_000L) {
+                session.state.first { it.finished && it.sources.size == 4 }
+            }
+
+        assertEquals(4, done.sources.size)
+        assertEquals(0, active.get())
+        assertTrue("concurrency exceeded cap: ${maxActive.get()}", maxActive.get() <= 2)
+        assertEquals("two provider slots should be used", 2, maxActive.get())
+    }
+
+    @Test(timeout = 10_000)
+    fun provider_timeout_boundary_keeps_early_sources_and_fails_hung_providers() = runBlocking {
+        ResolvedPlaybackCache.attach(tempFile("resolved-playback.json"))
+        val session =
+            newSession(
+                key = key("timeout-boundary"),
+                providers = listOf(provider("soon"), provider("late")),
+                providerTimeoutMs = 250L
+            ) { source, emit ->
+                if (source.label == "soon") {
+                    delay(40L)
+                    val stream = embed("Soon")
+                    emit(stream)
+                    listOf(stream)
+                } else {
+                    delay(2_000L)
+                    val stream = embed("Late")
+                    emit(stream)
+                    listOf(stream)
+                }
+            }
+
+        val startedAt = System.currentTimeMillis()
+        session.start()
+        val done =
+            withTimeout(1_000L) {
+                session.state.first { it.finished }
+            }
+        val elapsed = System.currentTimeMillis() - startedAt
+
+        assertEquals(listOf("Soon"), done.sources.map { it.stream.provider })
+        assertEquals(listOf("late"), done.failed.map { it.label })
+        assertTrue("provider timeout cap waited ${elapsed}ms", elapsed < 900L)
+    }
 
     @Test(timeout = 10_000)
     fun cancelling_the_session_cancels_in_flight_providers() = runBlocking {

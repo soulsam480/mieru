@@ -52,8 +52,10 @@ import androidx.media3.common.Tracks
 import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.SubtitleStyle
+import cx.miruro.app.data.embed.qualityDisplayLabel
 import cx.miruro.app.data.embed.qualityLabel
 import cx.miruro.app.data.embed.qualityTier
+import cx.miruro.app.data.embed.sourceSupportingText
 
 internal enum class PlayerSheet {
     None,
@@ -214,10 +216,16 @@ internal fun PlayerSheets(
     ) {
         when (open) {
             PlayerSheet.Sources -> SheetContent("Sources") {
+                val availableUrls = options.mapTo(HashSet()) { it.stream.url }
                 options.forEachIndexed { index, option ->
                     SheetRow(
                         label = option.label,
-                        supporting = sourceSupportingText(option.stream, option.subtitleCount),
+                        supporting =
+                            sourceSupportingText(
+                                option.stream,
+                                option.subtitleCount,
+                                availableUrls
+                            ),
                         selected = index == selectedSource,
                         onClick = {
                             onSelectSource(index)
@@ -631,31 +639,6 @@ private fun videoLabel(format: Format): String =
     format.height.takeIf { it > 0 }?.let { qualityLabel(it) } ?: format.label ?: "Track"
 
 private const val DEFAULT_SUBTITLE_LANGUAGE = "en"
-
-internal fun sourceSupportingText(stream: ResolvedStream, subtitleCount: Int): String = buildList {
-    if (stream.flag.isNotBlank()) add(stream.flag)
-    if (stream.language.isNotBlank()) add(stream.language)
-    val resolutions =
-        stream.qualities.map { it.label }.filter { it.isNotBlank() }.distinct()
-    if (resolutions.isNotEmpty()) {
-        add(resolutions.joinToString(" / "))
-    } else if (stream.quality.isNotBlank()) {
-        add(stream.quality)
-    }
-    add(
-        when (subtitleCount) {
-            0 -> "no subtitles"
-            1 -> "1 subtitle track"
-            else -> "$subtitleCount subtitle tracks"
-        }
-    )
-}
-    .joinToString(" · ")
-
-internal fun qualityDisplayLabel(label: String, height: Int): String {
-    val tier = qualityTier(height) ?: return label
-    return if (label.contains(tier, ignoreCase = true)) label else "$label · $tier"
-}
 
 @Composable
 private fun SectionLabel(text: String) {
