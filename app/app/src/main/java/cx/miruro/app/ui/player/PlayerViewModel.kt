@@ -10,11 +10,10 @@ import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.SkipTime
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.StreamPicker
-import cx.miruro.app.data.embed.MirrorResolver
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
-import cx.miruro.app.data.embed.SourceStream
-import cx.miruro.app.data.embed.asStream
+import cx.miruro.app.data.embed.appendEmbedOptions
+import cx.miruro.app.data.embed.initialEmbedOptions
 import cx.miruro.app.data.parseSkipTimes
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +27,8 @@ data class PlayerUiState(
     /** Intro/outro windows the provider marked for [episode]. Empty when it published none. */
     val skipTimes: List<SkipTime> = emptyList(),
     val options: List<StreamOption> = emptyList(),
+    /** Provider labels still resolving; shown as pending rows in the Sources sheet. */
+    val pendingSources: List<String> = emptyList(),
     val selected: Int = 0,
     val startPositionMs: Long = 0L,
     val artworkUrl: String? = null,
@@ -54,14 +55,9 @@ class PlayerViewModel(
             direct?.let { request ->
                 PlayerUiState(
                     episode = request.episode,
-                    options =
-                        listOf(
-                            StreamOption(
-                                track = "embed",
-                                label = request.stream.provider,
-                                stream = request.stream.asStream(request.subtitles)
-                            )
-                        ),
+                    options = initialEmbedOptions(request),
+                    pendingSources =
+                        request.session?.state?.value?.pending?.map { it.label }.orEmpty(),
                     startPositionMs = request.startMs,
                     loading = false
                 )
@@ -71,7 +67,6 @@ class PlayerViewModel(
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private var cover: String? = null
-    private val mirrors by lazy { MirrorResolver() }
 
     init {
         if (direct == null) {
@@ -103,7 +98,29 @@ class PlayerViewModel(
                     }
                 }
             }
+            direct.session?.let { session ->
+                viewModelScope.launch {
+                    session.state.collect { snapshot ->
+                        val tracks =
+                            ResolvedPlaybackCache.get(direct.cacheKey)?.subtitles
+                                ?: direct.subtitles
+                        _state.update { current ->
+                            current.copy(
+                                options =
+                                    appendEmbedOptions(current.options, snapshot.sources, tracks),
+                                pendingSources = snapshot.pending.map { it.label }
+                            )
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        // Leaving the player stops background resolution and tears down any hidden WebView.
+        direct?.session?.cancel()
     }
 
     fun load(episode: Int) {
@@ -114,6 +131,7 @@ class PlayerViewModel(
                 loading = true,
                 error = null,
                 options = emptyList(),
+                pendingSources = emptyList(),
                 selected = 0
             )
         }
@@ -189,40 +207,6 @@ class PlayerViewModel(
         return true
     }
 
-    /**
-     * Resolves the mirrors the detail screen did not try, appending each one as a source. Runs
-     * behind playback so the first working mirror is never held up by the rest.
-     */
-    fun collectSources(context: android.content.Context) {
-        val request = direct ?: return
-        if (request.alternates.isEmpty()) return
-
-        viewModelScope.launch {
-            // Bounded: a long mirror list is not worth a minute of background page loads.
-            for (mirror in request.alternates.take(MAX_BACKGROUND_SOURCES)) {
-                if (_state.value.options.any { it.label == mirror.label }) continue
-                val stream = mirrors.sources(context, mirror.url, mirror.label).firstOrNull()
-                    ?: continue
-                ResolvedPlaybackCache.addSource(
-                    request.cacheKey,
-                    SourceStream(stream.provider, stream, origin = mirror.url)
-                )
-                val subtitles = ResolvedPlaybackCache.get(request.cacheKey)?.subtitles.orEmpty()
-                _state.update {
-                    it.copy(
-                        options =
-                            it.options +
-                                StreamOption(
-                                    "embed",
-                                    stream.provider,
-                                    stream.asStream(subtitles)
-                                )
-                    )
-                }
-            }
-        }
-    }
-
     fun saveProgress(positionMs: Long, durationMs: Long) {
         if (positionMs <= 0L || durationMs <= 0L) return
 
@@ -254,10 +238,6 @@ class PlayerViewModel(
         }
     }
 
-    private companion object {
-        const val MAX_BACKGROUND_SOURCES = 4
-    }
-
     val nextEpisode: () -> Int? = {
         val episodes = _state.value.episodes
         val current = _state.value.episode
@@ -265,6 +245,7 @@ class PlayerViewModel(
     }
 
     val previousEpisode: () -> Int? = {
+        val episodes = _state.value.episodes
         val current = _state.value.episode
         _state.value.episodes
             .lastOrNull { it.number < current }

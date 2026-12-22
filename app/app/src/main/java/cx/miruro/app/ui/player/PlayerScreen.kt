@@ -100,8 +100,11 @@ fun PlayerScreen(
             // A refused source is demoted, not dropped: the rest of the entry can still play, and a
             // transient blip must not force a full re-resolve.
             direct?.let { request ->
-                val failed = vm.state.value.stream?.provider ?: request.stream.provider
-                ResolvedPlaybackCache.demote(request.cacheKey, failed)?.origin?.let { origin ->
+                val sourceId = vm.state.value.stream?.sourceId ?: request.stream.sourceId
+                ResolvedPlaybackCache.demoteSource(
+                    request.cacheKey,
+                    sourceId
+                )?.origin?.let { origin ->
                     if (origin.isNotBlank()) MirrorRankStore.markFailure(origin)
                 }
             }
@@ -125,24 +128,42 @@ fun PlayerScreen(
     }
 
     var openedEpisode by remember { mutableIntStateOf(state.episode) }
+    var openedSource by remember { mutableStateOf<String?>(null) }
     // Subtitles can arrive after the first open; keying the open on the stream identity keeps the
     // late-subtitle re-open from also being treated as a new source.
     var openedSubtitles by remember { mutableStateOf(state.stream?.subtitles.orEmpty()) }
     var restoreSource by remember { mutableStateOf<RestoreSource?>(null) }
-    val streamKey = state.stream?.let { "${it.url}|${it.provider}" }
+    val streamKey = state.stream?.sourceId
     LaunchedEffect(streamKey, state.startPositionMs, state.episode) {
         val stream = state.stream ?: return@LaunchedEffect
         // A fresh stream retires whatever the previous episode was counting down to.
         upNextSeconds = null
-        chrome.selectedText = null
         val newEpisode = state.episode != openedEpisode
+        val switchingSource = !newEpisode && openedSource != null && openedSource != streamKey
+        if (!switchingSource) chrome.selectedText = null
         openedEpisode = state.episode
+        openedSource = streamKey
         openedSubtitles = stream.subtitles
+        val restore =
+            if (switchingSource) {
+                val source = RestoreSource(chrome.selectedAudio, chrome.selectedText)
+                restoreSource = source
+                TrackRestore(
+                    audio = trackChoice(source.audio, controller.audioGroups),
+                    text = trackChoice(source.text, controller.textGroups),
+                    audioStillWanted = { chrome.selectedAudio == source.audio },
+                    textStillWanted = { chrome.selectedText == source.text }
+                )
+            } else {
+                restoreSource = null
+                null
+            }
         controller.open(
             stream,
             state.startPositionMs,
             state.mediaMetadata(animeTitle, direct?.caption),
-            resetSpeed = newEpisode
+            resetSpeed = newEpisode,
+            restore = restore
         )
         chrome.visible = true
     }
@@ -198,10 +219,8 @@ fun PlayerScreen(
         gestures.releaseBrightness()
     }
 
-    // Mirrors beyond the one playing arrive as extra sources, like anime's provider list.
-    LaunchedEffect(direct) {
-        if (direct != null) vm.collectSources(context)
-    }
+    // Progressive sources arrive through the player's view model and append options without
+    // reopening playback; nothing extra to start once the screen is composed.
 
     LaunchedEffect(state.episode) {
         while (true) {
@@ -381,7 +400,7 @@ fun PlayerScreen(
                 PlayerBottomBar(
                     controller = controller,
                     chrome = chrome,
-                    hasSources = state.options.size > 1,
+                    hasSources = state.options.size > 1 || state.pendingSources.isNotEmpty(),
                     onOpenSheet = { chrome.openSheet = it }
                 )
             }
@@ -434,9 +453,15 @@ fun PlayerScreen(
         chrome = chrome,
         options = state.options,
         selectedSource = state.selected,
+        pendingSources = state.pendingSources,
+        currentStream = state.stream,
         onSelectSource = { index ->
             // Keep the position when swapping provider/server mid-episode.
             vm.select(index, controller.player.currentPosition)
+        },
+        onSelectQuality = { url ->
+            val index = state.options.indexOfFirst { it.stream.url == url }
+            if (index >= 0) vm.select(index, controller.player.currentPosition)
         },
         style = subtitleStyle,
         onStyleChange = { updated ->

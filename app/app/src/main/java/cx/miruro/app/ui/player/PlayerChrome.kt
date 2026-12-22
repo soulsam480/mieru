@@ -49,8 +49,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Format
 import androidx.media3.common.Tracks
+import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.SubtitleStyle
+import cx.miruro.app.data.embed.qualityLabel
+import cx.miruro.app.data.embed.qualityTier
 
 internal enum class PlayerSheet {
     None,
@@ -191,7 +194,10 @@ internal fun PlayerSheets(
     selectedSource: Int,
     onSelectSource: (Int) -> Unit,
     style: SubtitleStyle,
-    onStyleChange: (SubtitleStyle) -> Unit
+    onStyleChange: (SubtitleStyle) -> Unit,
+    pendingSources: List<String> = emptyList(),
+    currentStream: ResolvedStream? = null,
+    onSelectQuality: (String) -> Unit = {}
 ) {
     val open = chrome.openSheet
     if (open == PlayerSheet.None) return
@@ -211,16 +217,20 @@ internal fun PlayerSheets(
                 options.forEachIndexed { index, option ->
                     SheetRow(
                         label = option.label,
-                        supporting = when (option.subtitleCount) {
-                            0 -> "no subtitles"
-                            1 -> "1 subtitle track"
-                            else -> "${option.subtitleCount} subtitle tracks"
-                        },
+                        supporting = sourceSupportingText(option.stream, option.subtitleCount),
                         selected = index == selectedSource,
                         onClick = {
                             onSelectSource(index)
                             dismiss()
                         }
+                    )
+                }
+                pendingSources.forEach { label ->
+                    SheetRow(
+                        label = label,
+                        supporting = "Resolving sources…",
+                        selected = false,
+                        onClick = {}
                     )
                 }
             }
@@ -337,12 +347,42 @@ internal fun PlayerSheets(
                         dismiss()
                     }
                 )
+                val serverQualities = currentStream?.qualities.orEmpty().filter {
+                    it.url.isNotBlank()
+                }
+                if (serverQualities.isNotEmpty()) {
+                    val selectedUrl = options.getOrNull(selectedSource)?.stream?.url
+                    SectionLabel("Server resolutions")
+                    serverQualities.forEach { quality ->
+                        SheetRow(
+                            label = qualityDisplayLabel(quality.label, quality.height),
+                            selected = selectedUrl == quality.url,
+                            onClick = {
+                                chrome.qualityLabel = null
+                                controller.useVideoGroup(null)
+                                onSelectQuality(quality.url)
+                                dismiss()
+                            }
+                        )
+                    }
+                }
                 controller.videoGroups.forEach { group ->
                     val format = group.getTrackFormat(0)
                     val label = videoLabel(format)
+                    val supporting =
+                        listOfNotNull(
+                            format.height
+                                .takeIf { it > 0 }
+                                ?.let { qualityTier(it) },
+                            format.bitrate
+                                .takeIf { it > 0 }
+                                ?.let { "${it / 1000} kbps" }
+                        )
+                            .joinToString(" · ")
+                            .takeIf { it.isNotBlank() }
                     SheetRow(
                         label = label,
-                        supporting = format.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" },
+                        supporting = supporting,
                         selected = chrome.qualityLabel == label,
                         onClick = {
                             chrome.qualityLabel = label
@@ -587,9 +627,34 @@ private val ISO_639_2 =
     )
 
 private fun videoLabel(format: Format): String =
-    format.height.takeIf { it > 0 }?.let { "${it}p" } ?: format.label ?: "Track"
+    format.height.takeIf { it > 0 }?.let { qualityLabel(it) } ?: format.label ?: "Track"
 
 private const val DEFAULT_SUBTITLE_LANGUAGE = "en"
+
+internal fun sourceSupportingText(stream: ResolvedStream, subtitleCount: Int): String = buildList {
+    if (stream.flag.isNotBlank()) add(stream.flag)
+    if (stream.language.isNotBlank()) add(stream.language)
+    val resolutions =
+        stream.qualities.map { it.label }.filter { it.isNotBlank() }.distinct()
+    if (resolutions.isNotEmpty()) {
+        add(resolutions.joinToString(" / "))
+    } else if (stream.quality.isNotBlank()) {
+        add(stream.quality)
+    }
+    add(
+        when (subtitleCount) {
+            0 -> "no subtitles"
+            1 -> "1 subtitle track"
+            else -> "$subtitleCount subtitle tracks"
+        }
+    )
+}
+    .joinToString(" · ")
+
+internal fun qualityDisplayLabel(label: String, height: Int): String {
+    val tier = qualityTier(height) ?: return label
+    return if (label.contains(tier, ignoreCase = true)) label else "$label · $tier"
+}
 
 @Composable
 private fun SectionLabel(text: String) {
