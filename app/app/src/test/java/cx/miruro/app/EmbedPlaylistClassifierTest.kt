@@ -401,6 +401,88 @@ class EmbedPlaylistClassifierTest {
         assertTrue(isHlsPlaylistCandidate(variantUrl))
         assertFalse(isHlsPlaylistCandidate("https://cdn.example/video.mp4?token=1"))
         assertFalse(isHlsPlaylistCandidate("https://cdn.example/VIDEO.MP4#frag"))
+        assertFalse(isHlsPlaylistCandidate("https://cdn.example/video%2Emp4?token=1"))
+        assertTrue(isHlsPlaylistCandidate("https://cdn.example/video%2Emp4/master.m3u8"))
+    }
+
+    @Test
+    fun failed_unlabelled_master_with_two_valid_variants_returns_at_most_one() = runBlocking {
+        val master = playlist("https://cdn.example/master.m3u8")
+        val v1 = playlist("https://cdn.example/720p/index.m3u8")
+        val v2 = playlist("https://cdn.example/1080p/index.m3u8")
+        val docs =
+            mapOf(
+                v1.url to document(mediaPlaylist(), v1.url),
+                v2.url to document(mediaPlaylist(), v2.url)
+            )
+
+        val result =
+            keepTopLevelPlaylists(listOf(master, v1, v2)) { source ->
+                if (source.url == master.url) null else docs[source.url]
+            }
+
+        assertEquals(listOf(v1), result)
+    }
+
+    @Test
+    fun failed_unlabelled_master_with_extra_failed_media_still_returns_at_most_one() = runBlocking {
+        val master = playlist("https://cdn.example/master.m3u8")
+        val extra = playlist("https://cdn.example/extra.m3u8")
+        val v1 = playlist("https://cdn.example/720p/index.m3u8")
+        val v2 = playlist("https://cdn.example/1080p/index.m3u8")
+        val docs =
+            mapOf(
+                v1.url to document(mediaPlaylist(), v1.url),
+                v2.url to document(mediaPlaylist(), v2.url)
+            )
+
+        val result =
+            keepTopLevelPlaylists(listOf(master, extra, v1, v2)) { source ->
+                if (source.url == master.url || source.url == extra.url) {
+                    null
+                } else {
+                    docs[source.url]
+                }
+            }
+
+        assertEquals(listOf(v1), result)
+    }
+
+    @Test
+    fun failed_unlabelled_master_with_one_valid_variant_returns_one_safe_candidate() = runBlocking {
+        val master = playlist("https://cdn.example/master.m3u8")
+        val v1 = playlist("https://cdn.example/720p/index.m3u8")
+        val docs = mapOf(v1.url to document(mediaPlaylist(), v1.url))
+
+        val result =
+            keepTopLevelPlaylists(listOf(master, v1)) { source ->
+                if (source.url == master.url) null else docs[source.url]
+            }
+
+        assertEquals(listOf(v1), result)
+    }
+
+    @Test
+    fun canonical_collision_uses_per_candidate_outcomes() = runBlocking {
+        val failedRaw = playlist("https://cdn.example/dir/../stream.m3u8")
+        val healthyRaw = playlist("https://cdn.example/stream.m3u8")
+
+        val oneFailed =
+            keepTopLevelPlaylists(listOf(failedRaw, healthyRaw)) { source ->
+                if (source.url == failedRaw.url) {
+                    null
+                } else {
+                    document(mediaPlaylist(), source.url)
+                }
+            }
+        assertEquals(listOf(healthyRaw), oneFailed)
+
+        val bothHealthy =
+            keepTopLevelPlaylists(listOf(failedRaw, healthyRaw)) { source ->
+                document(mediaPlaylist(), source.url)
+            }
+        assertEquals(1, bothHealthy.size)
+        assertEquals(failedRaw, bothHealthy.single())
     }
 
     @Test

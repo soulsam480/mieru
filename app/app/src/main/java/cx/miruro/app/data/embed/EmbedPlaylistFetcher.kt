@@ -4,9 +4,13 @@ import cx.miruro.app.data.Http
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -16,13 +20,18 @@ internal data class PlaylistDocument(val body: String, val finalUrl: String)
 
 internal const val MAX_PLAYLIST_BODY_BYTES = 64 * 1024
 private const val MAX_REDIRECTS = 10
+private const val DEFAULT_TOTAL_TIMEOUT_MS = 10_000L
 
 /**
- * Reads a captured WebView playlist body with its headers. Redirects are followed manually so
- * sensitive headers are dropped when the redirect changes hosts, and the final response URL is
- * kept so relative variant URIs resolve against where the playlist really lives.
+ * Reads a captured WebView playlist body with its headers. Redirects are followed manually with
+ * a total time budget so sensitive headers are dropped when the origin changes and slow redirect
+ * chains stay bounded, and the final response URL is kept so relative variant URIs resolve against
+ * where the playlist really lives.
  */
-internal class PlaylistBodyFetcher(private val client: OkHttpClient = defaultClient()) {
+internal class PlaylistBodyFetcher(
+    private val client: OkHttpClient = defaultClient(),
+    private val totalTimeoutMs: Long = DEFAULT_TOTAL_TIMEOUT_MS
+) {
     suspend fun fetch(playlist: ResolvedEmbed): PlaylistDocument? {
         val initialRequest =
             try {
@@ -30,7 +39,15 @@ internal class PlaylistBodyFetcher(private val client: OkHttpClient = defaultCli
             } catch (_: Exception) {
                 return null
             }
-        val initialHost = initialRequest.url.host
+        return withContext(Dispatchers.IO) {
+            withTimeoutOrNull(totalTimeoutMs) {
+                fetchFollowingRedirects(initialRequest)
+            }
+        }
+    }
+
+    private suspend fun fetchFollowingRedirects(initialRequest: Request): PlaylistDocument? {
+        val initialUrl = initialRequest.url
         val noRedirects =
             client.newBuilder().followRedirects(false).followSslRedirects(false).build()
         var request = initialRequest
@@ -44,7 +61,7 @@ internal class PlaylistBodyFetcher(private val client: OkHttpClient = defaultCli
                         val nextUrl = result.request.url.resolve(location) ?: return@use null
                         sanitizeCrossHostRedirect(
                             request.newBuilder().url(nextUrl).build(),
-                            initialHost
+                            initialUrl
                         )
                     } else {
                         if (!result.isSuccessful) return null
@@ -108,9 +125,9 @@ internal class PlaylistBodyFetcher(private val client: OkHttpClient = defaultCli
     }
 }
 
-/** Drops cookies and auth-like headers when a redirect leaves the original host. */
-internal fun sanitizeCrossHostRedirect(request: Request, initialHost: String): Request =
-    if (request.url.host.equals(initialHost, ignoreCase = true)) {
+/** Drops cookies and auth-like headers whenever a redirect changes the full normalized origin. */
+internal fun sanitizeCrossHostRedirect(request: Request, initialUrl: HttpUrl): Request =
+    if (normalizedOrigin(request.url) == normalizedOrigin(initialUrl)) {
         request
     } else {
         request.newBuilder()
@@ -119,3 +136,13 @@ internal fun sanitizeCrossHostRedirect(request: Request, initialHost: String): R
             .removeHeader("Proxy-Authorization")
             .build()
     }
+
+internal fun normalizedOrigin(url: HttpUrl): String {
+    val port =
+        when {
+            url.port != -1 -> url.port
+            url.scheme.equals("https", ignoreCase = true) -> 443
+            else -> 80
+        }
+    return "${url.scheme.lowercase()}://${url.host.lowercase()}:$port"
+}

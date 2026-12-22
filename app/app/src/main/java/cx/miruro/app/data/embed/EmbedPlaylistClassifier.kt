@@ -12,37 +12,41 @@ import kotlinx.coroutines.coroutineScope
  * independent top-level playlists on a page without a server select are both kept.
  *
  * Classification is per candidate: URLs referenced by a successfully parsed master are always
- * dropped, labelled server options are preserved even when their body fetch fails, and only an
- * ambiguous unlabelled group with incomplete classification is collapsed.
+ * dropped, and labelled server options are preserved even when their body fetch fails. A complete
+ * unlabelled group keeps all non-referenced roots. An incomplete unlabelled group emits at most
+ * one available candidate (the first one), so a failed master cannot leak several fetched
+ * variants; if no candidate is available and no labelled sibling exists, the first captured
+ * candidate is kept, and if labelled siblings exist they are preserved instead.
  */
 internal suspend fun keepTopLevelPlaylists(
     playlists: List<ResolvedEmbed>,
     fetchBody: suspend (ResolvedEmbed) -> PlaylistDocument?
 ): List<ResolvedEmbed> {
     if (playlists.size <= 1) return playlists
-    val outcomes =
+    val classified =
         coroutineScope {
             playlists
-                .map { playlist ->
+                .mapIndexed { index, playlist ->
                     async {
-                        if (!isHlsPlaylistCandidate(playlist.url)) {
-                            playlist to CandidateOutcome(needed = false, document = null)
-                        } else {
-                            val document =
-                                try {
-                                    fetchBody(playlist)
-                                } catch (cancel: CancellationException) {
-                                    throw cancel
-                                } catch (_: Exception) {
-                                    null
-                                }
-                            playlist to
+                        val outcome =
+                            if (!isHlsPlaylistCandidate(playlist.url)) {
+                                CandidateOutcome(needed = false, document = null)
+                            } else {
+                                val document =
+                                    try {
+                                        fetchBody(playlist)
+                                    } catch (cancel: CancellationException) {
+                                        throw cancel
+                                    } catch (_: Exception) {
+                                        null
+                                    }
                                 CandidateOutcome(
                                     needed = true,
                                     document =
                                         document?.takeIf { isUsableHlsDocument(it.body) }
                                 )
-                        }
+                            }
+                        ClassifiedPlaylist(playlist, outcome, index)
                     }
                 }
                 .awaitAll()
@@ -50,55 +54,70 @@ internal suspend fun keepTopLevelPlaylists(
 
     val referenced = HashSet<String>()
     val masterUrls = HashSet<String>()
-    val outcomesByUrl = HashMap<String, CandidateOutcome>()
-    outcomes.forEach { (playlist, outcome) ->
-        val key = canonicalPlaylistUrl(playlist.url)
-        outcomesByUrl[key] = outcome
-        val document = outcome.document ?: return@forEach
+    classified.forEach { item ->
+        val document = item.outcome.document ?: return@forEach
         val refs = referencedPlaylistUrls(document.body, document.finalUrl)
         if (refs.isNotEmpty()) {
-            masterUrls += key
+            masterUrls += canonicalPlaylistUrl(item.playlist.url)
             referenced += refs
         }
     }
 
-    val nonReferenced = playlists.filterNot { canonicalPlaylistUrl(it.url) in referenced }
+    val nonReferenced = classified.filterNot { canonicalPlaylistUrl(it.playlist.url) in referenced }
     if (nonReferenced.isEmpty()) {
-        val masterRoot = playlists.firstOrNull { canonicalPlaylistUrl(it.url) in masterUrls }
-        return if (masterRoot == null) emptyList() else listOf(masterRoot)
+        val masterRoot = classified.firstOrNull {
+            canonicalPlaylistUrl(it.playlist.url) in
+                masterUrls
+        }
+        return if (masterRoot == null) emptyList() else listOf(masterRoot.playlist)
     }
 
-    val labelled = nonReferenced.filter { it.server.isNotBlank() }
-    val unlabelled = nonReferenced.filter { it.server.isBlank() }
-    val unlabelledAvailable =
-        unlabelled.filter { playlist ->
-            val outcome = outcomesByUrl[canonicalPlaylistUrl(playlist.url)]
-            outcome == null || !outcome.needed || outcome.document != null
-        }
+    val labelled = nonReferenced.filter { it.playlist.server.isNotBlank() }
+    val unlabelled =
+        dedupeUnlabelledByCanonical(nonReferenced.filter { it.playlist.server.isBlank() })
+    val unlabelledAvailable = unlabelled.filter(::isAvailable)
     val keptUnlabelled =
-        if (unlabelledAvailable.size == unlabelled.size) {
-            unlabelled
-        } else {
-            when {
-                unlabelledAvailable.isNotEmpty() -> unlabelledAvailable
-                labelled.isNotEmpty() -> emptyList()
-                else -> unlabelled.take(1)
-            }
+        when {
+            unlabelled.all(::isAvailable) -> unlabelled
+            unlabelledAvailable.isNotEmpty() -> listOf(unlabelledAvailable.first())
+            labelled.isNotEmpty() -> emptyList()
+            else -> unlabelled.take(1)
         }
-    val keptKeys = (labelled + keptUnlabelled).mapTo(HashSet()) { canonicalPlaylistUrl(it.url) }
-    return nonReferenced.filter { canonicalPlaylistUrl(it.url) in keptKeys }
+    val keptIndices = (labelled + keptUnlabelled).mapTo(HashSet()) { it.index }
+    return nonReferenced.filter { it.index in keptIndices }.map { it.playlist }
 }
+
+private data class ClassifiedPlaylist(
+    val playlist: ResolvedEmbed,
+    val outcome: CandidateOutcome,
+    val index: Int
+)
 
 private data class CandidateOutcome(val needed: Boolean, val document: PlaylistDocument?)
 
-/** True unless the URL's path filename ends in `.mp4`; query and directory names are ignored. */
+private fun isAvailable(item: ClassifiedPlaylist): Boolean =
+    !item.outcome.needed || item.outcome.document != null
+
+private fun dedupeUnlabelledByCanonical(items: List<ClassifiedPlaylist>): List<ClassifiedPlaylist> {
+    val chosen = LinkedHashMap<String, ClassifiedPlaylist>()
+    items.forEach { item ->
+        val key = canonicalPlaylistUrl(item.playlist.url)
+        val existing = chosen[key]
+        if (existing == null || (!isAvailable(existing) && isAvailable(item))) {
+            chosen[key] = item
+        }
+    }
+    return items.filter { chosen[canonicalPlaylistUrl(it.playlist.url)] === it }
+}
+
+/** True unless the decoded URL path filename ends in `.mp4`; query and directory names are ignored. */
 internal fun isHlsPlaylistCandidate(url: String): Boolean {
     val trimmed = url.trim()
-    val path =
+    val decodedPath =
         runCatching { URI(trimmed).path }.getOrNull().orEmpty().ifBlank {
             trimmed.substringBefore('?').substringBefore('#')
         }
-    val fileName = path.substringAfterLast('/')
+    val fileName = decodedPath.substringAfterLast('/')
     return !fileName.endsWith(".mp4", ignoreCase = true)
 }
 

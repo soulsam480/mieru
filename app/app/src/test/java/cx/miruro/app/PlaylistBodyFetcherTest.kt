@@ -13,6 +13,7 @@ import java.util.Collections
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -29,6 +30,8 @@ class PlaylistBodyFetcherTest {
     private lateinit var baseUrl: String
     private val executor = Executors.newCachedThreadPool()
     private val observedHeaders = Collections.synchronizedList(mutableListOf<Map<String, String>>())
+
+    @Volatile private var portRedirectTarget: String = ""
 
     private val masterBody =
         """
@@ -60,6 +63,30 @@ class PlaylistBodyFetcherTest {
         server.createContext("/cross-final.m3u8") { exchange ->
             recordHeaders(exchange)
             respond(exchange, 200, masterBody)
+        }
+        server.createContext("/redirect-port.m3u8") { exchange ->
+            recordHeaders(exchange)
+            val target = portRedirectTarget
+            if (target.isBlank()) {
+                respond(exchange, 500, "unset")
+            } else {
+                exchange.responseHeaders.add("Location", target)
+                exchange.sendResponseHeaders(302, -1)
+                exchange.close()
+            }
+        }
+        server.createContext("/loop.m3u8") { exchange ->
+            recordHeaders(exchange)
+            exchange.responseHeaders.add("Location", "/loop.m3u8")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        server.createContext("/slow-loop.m3u8") { exchange ->
+            recordHeaders(exchange)
+            Thread.sleep(120)
+            exchange.responseHeaders.add("Location", "/slow-loop.m3u8")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
         }
         server.createContext("/cdn/path/master.m3u8") { exchange ->
             recordHeaders(exchange)
@@ -103,7 +130,9 @@ class PlaylistBodyFetcherTest {
                 "Origin" to exchange.requestHeaders.getFirst("Origin").orEmpty(),
                 "User-Agent" to exchange.requestHeaders.getFirst("User-Agent").orEmpty(),
                 "Cookie" to exchange.requestHeaders.getFirst("Cookie").orEmpty(),
-                "Authorization" to exchange.requestHeaders.getFirst("Authorization").orEmpty()
+                "Authorization" to exchange.requestHeaders.getFirst("Authorization").orEmpty(),
+                "Proxy-Authorization" to
+                    exchange.requestHeaders.getFirst("Proxy-Authorization").orEmpty()
             )
     }
 
@@ -123,7 +152,8 @@ class PlaylistBodyFetcherTest {
                 "Referer" to "https://embed.example/",
                 "Origin" to "https://embed.example",
                 "Cookie" to "sid=abc",
-                "Authorization" to "Bearer same-host"
+                "Authorization" to "Bearer same-host",
+                "Proxy-Authorization" to "Basic same-proxy"
             )
 
         val document = fetcher.fetch(playlist("$baseUrl/redirect/master.m3u8", headers))
@@ -138,6 +168,7 @@ class PlaylistBodyFetcherTest {
                     it["Origin"] == "https://embed.example" &&
                     it["Cookie"] == "sid=abc" &&
                     it["Authorization"] == "Bearer same-host" &&
+                    it["Proxy-Authorization"] == "Basic same-proxy" &&
                     it["User-Agent"] == Http.UA
             }
         )
@@ -152,7 +183,8 @@ class PlaylistBodyFetcherTest {
                     "Referer" to "https://embed.example/",
                     "Origin" to "https://embed.example",
                     "Cookie" to "sid=secret",
-                    "Authorization" to "Bearer secret"
+                    "Authorization" to "Bearer secret",
+                    "Proxy-Authorization" to "Basic secret-proxy"
                 )
             val port = server.address.port
 
@@ -170,37 +202,142 @@ class PlaylistBodyFetcherTest {
             assertTrue(finalRequest["Host"].orEmpty().startsWith("127.0.0.1"))
             assertEquals("sid=secret", first["Cookie"])
             assertEquals("Bearer secret", first["Authorization"])
+            assertEquals("Basic secret-proxy", first["Proxy-Authorization"])
             assertEquals("", finalRequest["Cookie"])
             assertEquals("", finalRequest["Authorization"])
+            assertEquals("", finalRequest["Proxy-Authorization"])
             assertEquals("https://embed.example/", finalRequest["Referer"])
             assertEquals("https://embed.example", finalRequest["Origin"])
             assertEquals(Http.UA, finalRequest["User-Agent"])
         }
 
     @Test(timeout = 10_000)
-    fun cross_host_sanitizer_drops_only_sensitive_headers() {
-        val request =
-            PlaylistBodyFetcher().buildRequest(
-                playlist(
-                    "https://a.example/master.m3u8",
-                    mapOf(
-                        "Cookie" to "sid=1",
-                        "Authorization" to "Bearer x",
-                        "Referer" to "https://embed.example/",
-                        "Origin" to "https://embed.example"
-                    )
+    fun same_host_port_change_strips_cookie_and_auth_headers() = runBlocking {
+        val second = HttpServer.create(InetSocketAddress("0.0.0.0", 0), 0)
+        second.executor = executor
+        second.createContext("/port-final.m3u8") { exchange ->
+            recordHeaders(exchange)
+            respond(exchange, 200, masterBody)
+        }
+        second.start()
+        try {
+            val secondPort = second.address.port
+            val target = "http://127.0.0.1:$secondPort/port-final.m3u8"
+            portRedirectTarget = target
+            val headers =
+                mapOf(
+                    "Referer" to "https://embed.example/",
+                    "Origin" to "https://embed.example",
+                    "Cookie" to "sid=port",
+                    "Authorization" to "Bearer port",
+                    "Proxy-Authorization" to "Basic port-proxy"
                 )
+
+            val document =
+                PlaylistBodyFetcher()
+                    .fetch(playlist("$baseUrl/redirect-port.m3u8", headers))
+
+            assertNotNull(document)
+            assertEquals(target, document!!.finalUrl)
+            assertEquals(2, observedHeaders.size)
+            val finalRequest = observedHeaders[1]
+            assertEquals("sid=port", observedHeaders[0]["Cookie"])
+            assertEquals("", finalRequest["Cookie"])
+            assertEquals("", finalRequest["Authorization"])
+            assertEquals("", finalRequest["Proxy-Authorization"])
+            assertEquals("https://embed.example/", finalRequest["Referer"])
+            assertEquals("https://embed.example", finalRequest["Origin"])
+            assertEquals(Http.UA, finalRequest["User-Agent"])
+        } finally {
+            portRedirectTarget = ""
+            second.stop(0)
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun redirect_loop_is_bounded_and_returns_null_promptly() = runBlocking {
+        val startedAt = System.currentTimeMillis()
+
+        val result = PlaylistBodyFetcher().fetch(playlist("$baseUrl/loop.m3u8"))
+
+        val elapsed = System.currentTimeMillis() - startedAt
+        assertNull(result)
+        assertEquals(11, observedHeaders.size)
+        assertTrue("redirect loop took ${elapsed}ms", elapsed < 2_000L)
+    }
+
+    @Test(timeout = 10_000)
+    fun total_timeout_bounds_slow_redirect_chain() = runBlocking {
+        val startedAt = System.currentTimeMillis()
+
+        val result =
+            PlaylistBodyFetcher(totalTimeoutMs = 350L)
+                .fetch(playlist("$baseUrl/slow-loop.m3u8"))
+
+        val elapsed = System.currentTimeMillis() - startedAt
+        assertNull(result)
+        assertTrue("slow redirect chain took ${elapsed}ms", elapsed < 1_000L)
+        assertTrue(
+            "total timeout should stop before the redirect cap, got ${observedHeaders.size}",
+            observedHeaders.size < 11
+        )
+    }
+
+    @Test(timeout = 10_000)
+    fun cross_host_sanitizer_drops_sensitive_headers_on_any_origin_change() {
+        val headers =
+            mapOf(
+                "Cookie" to "sid=1",
+                "Authorization" to "Bearer x",
+                "Proxy-Authorization" to "Basic proxy",
+                "Referer" to "https://embed.example/",
+                "Origin" to "https://embed.example"
             )
+        val httpsRequest =
+            PlaylistBodyFetcher().buildRequest(playlist("https://cdn.example/master.m3u8", headers))
+        val initial = "https://cdn.example/other".toHttpUrl()
 
-        val sameHost = sanitizeCrossHostRedirect(request, "a.example")
-        val crossHost = sanitizeCrossHostRedirect(request, "b.example")
+        val sameOrigin = sanitizeCrossHostRedirect(httpsRequest, initial)
+        assertEquals("sid=1", sameOrigin.header("Cookie"))
+        assertEquals("Bearer x", sameOrigin.header("Authorization"))
+        assertEquals("Basic proxy", sameOrigin.header("Proxy-Authorization"))
 
-        assertEquals("sid=1", sameHost.header("Cookie"))
-        assertEquals("Bearer x", sameHost.header("Authorization"))
+        val sameOriginExplicitPort =
+            sanitizeCrossHostRedirect(httpsRequest, "https://cdn.example:443/other".toHttpUrl())
+        assertEquals("sid=1", sameOriginExplicitPort.header("Cookie"))
+
+        val schemeChanged =
+            sanitizeCrossHostRedirect(
+                PlaylistBodyFetcher()
+                    .buildRequest(playlist("http://cdn.example/master.m3u8", headers)),
+                initial
+            )
+        assertNull(schemeChanged.header("Cookie"))
+        assertNull(schemeChanged.header("Authorization"))
+        assertNull(schemeChanged.header("Proxy-Authorization"))
+        assertEquals("https://embed.example/", schemeChanged.header("Referer"))
+        assertEquals("https://embed.example", schemeChanged.header("Origin"))
+
+        val portChanged =
+            sanitizeCrossHostRedirect(
+                PlaylistBodyFetcher()
+                    .buildRequest(playlist("https://cdn.example:8443/master.m3u8", headers)),
+                initial
+            )
+        assertNull(portChanged.header("Cookie"))
+        assertNull(portChanged.header("Authorization"))
+        assertNull(portChanged.header("Proxy-Authorization"))
+
+        val crossHost =
+            sanitizeCrossHostRedirect(
+                PlaylistBodyFetcher()
+                    .buildRequest(playlist("https://other.example/master.m3u8", headers)),
+                initial
+            )
         assertNull(crossHost.header("Cookie"))
         assertNull(crossHost.header("Authorization"))
+        assertNull(crossHost.header("Proxy-Authorization"))
         assertEquals("https://embed.example/", crossHost.header("Referer"))
-        assertEquals("https://embed.example", crossHost.header("Origin"))
     }
 
     @Test(timeout = 10_000)
