@@ -16,7 +16,8 @@ fun ResolvedEmbed.asStream(subtitles: List<Subtitle> = emptyList()): ResolvedStr
         language = language,
         flag = flag,
         quality = quality,
-        qualities = qualities
+        qualities = qualities,
+        providerId = providerId
     )
 
 internal fun mimeHintFor(url: String): String = when {

@@ -41,7 +41,9 @@ data class ResolvedEmbed(
     /** Set when this source came from one entry of a JSON quality list. */
     val quality: String = "",
     /** Resolutions known for this source; HLS master variants or selectable quality URLs. */
-    val qualities: List<StreamQuality> = emptyList()
+    val qualities: List<StreamQuality> = emptyList(),
+    /** Stable outer provider id from embed_providers, carried across episodes. */
+    val providerId: String = ""
 ) {
     /** Stable identity: two sources with the same label but different URLs are still distinct. */
     val sourceId: String get() = canonicalSourceId(provider, server, url)

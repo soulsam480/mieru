@@ -163,7 +163,8 @@ data class ResolvedStream(
     val language: String = "",
     val flag: String = "",
     val quality: String = "",
-    val qualities: List<StreamQuality> = emptyList()
+    val qualities: List<StreamQuality> = emptyList(),
+    val providerId: String = ""
 ) {
     val isDash: Boolean
         get() = mimeHint.equals("dash", ignoreCase = true) || isDashLike(url)

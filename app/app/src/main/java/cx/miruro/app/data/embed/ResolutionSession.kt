@@ -137,8 +137,15 @@ class ResolutionSession(
     private fun record(provider: MirrorSource, embed: ResolvedEmbed): Boolean =
         synchronized(stateLock) {
             val current = _state.value
-            if (current.sources.any { it.stream.sourceId == embed.sourceId }) return false
-            val source = SourceStream(label = embed.provider, stream = embed, origin = provider.url)
+            val stamped =
+                if (embed.providerId.isBlank() && provider.id.isNotBlank()) {
+                    embed.copy(providerId = provider.id)
+                } else {
+                    embed
+                }
+            if (current.sources.any { it.stream.sourceId == stamped.sourceId }) return false
+            val source =
+                SourceStream(label = stamped.provider, stream = stamped, origin = provider.url)
             commitToCache(source, current.failed)
             _state.value =
                 current.copy(
