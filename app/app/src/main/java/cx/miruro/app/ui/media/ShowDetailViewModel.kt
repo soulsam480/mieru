@@ -1,41 +1,27 @@
 package cx.miruro.app.ui.media
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cx.miruro.app.data.Subtitle
-import cx.miruro.app.data.embed.DirectProviders
-import cx.miruro.app.data.embed.MirrorRankStore
 import cx.miruro.app.data.embed.MirrorResolver
 import cx.miruro.app.data.embed.MirrorSource
 import cx.miruro.app.data.embed.MirrorSourceResolver
 import cx.miruro.app.data.embed.PROVIDER_SESSION_TIMEOUT_MS
 import cx.miruro.app.data.embed.ResolutionSession
-import cx.miruro.app.data.embed.ResolutionState
 import cx.miruro.app.data.embed.ResolvedEmbed
-import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.embed.SourceStream
-import cx.miruro.app.data.embed.orderCachedSources
 import cx.miruro.app.data.oneshows.MediaDetail
 import cx.miruro.app.data.oneshows.MediaEpisode
 import cx.miruro.app.data.oneshows.MediaKind
 import cx.miruro.app.data.oneshows.OneShowsApi
 import cx.miruro.app.data.oneshows.SeasonInfo
-import cx.miruro.app.data.subtitles.OpenSubtitles
-import cx.miruro.app.data.subtitles.SubtitleRefresh
-import cx.miruro.app.data.subtitles.mergeSubtitleRefresh
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 data class ShowDetailUiState(
     val detail: MediaDetail? = null,
@@ -63,7 +49,11 @@ data class ShowDetailUiState(
     val resolvedAlternates: List<MirrorSource> = emptyList(),
     val resolvedSubtitles: List<Subtitle> = emptyList(),
     val resolveError: String? = null
-)
+) {
+    /** Newest-first rows for display; [episodes] stays ascending for playback navigation. */
+    val displayEpisodes: List<MediaEpisode>
+        get() = episodes.sortedByDescending { it.number }
+}
 
 class ShowDetailViewModel(
     private val api: OneShowsApi,
@@ -80,15 +70,12 @@ class ShowDetailViewModel(
     val state: StateFlow<ShowDetailUiState> = _state.asStateFlow()
 
     private var mediaId = ""
-    private var imdbIdCache: String? = null
+    private var resolver: PlaybackResolver? = null
 
     /** "Continue watching" may only auto-play once per visit, or Back would re-enter the player. */
     private var resumeHandled = false
     private var detailJob: Job? = null
     private var seasonJob: Job? = null
-    private var activeSession: ResolutionSession? = null
-    private val subtitleRefresh =
-        SubtitleRefresh(viewModelScope) { season, episode -> subtitlesFor(season, episode) }
 
     fun load(id: String) {
         mediaId = id
@@ -171,6 +158,24 @@ class ShowDetailViewModel(
             }
     }
 
+    private fun resolverFor(): PlaybackResolver {
+        val existing = resolver
+        if (existing != null && existing.mediaId == mediaId) return existing
+        existing?.cancelIfNotHandedOff()
+        return PlaybackResolver(
+            scope = viewModelScope,
+            api = api,
+            mediaId = mediaId,
+            kind = kind,
+            mirrors = mirrors,
+            firstSourceTimeoutMs = firstSourceTimeoutMs,
+            staggerMs = staggerMs,
+            maxConcurrent = maxConcurrent,
+            providerTimeoutMs = providerTimeoutMs
+        )
+            .also { resolver = it }
+    }
+
     /**
      * Plays a cached resolve when a cached source is still served; otherwise starts a progressive
      * resolve across every mirror and server. The first healthy stream opens playback, while the
@@ -184,13 +189,6 @@ class ShowDetailViewModel(
     ) {
         if (_state.value.resolving) return
 
-        val startedAt = System.currentTimeMillis()
-        val cacheKey = ResolvedPlaybackCache.Key(mediaId, kind.name, season, episode)
-        val cached = ResolvedPlaybackCache.get(cacheKey)
-
-        activeSession?.cancel()
-        activeSession = null
-
         _state.update {
             it.copy(
                 resolving = true,
@@ -202,280 +200,52 @@ class ShowDetailViewModel(
             )
         }
 
-        viewModelScope.launch {
-            if (cached != null && cached.sources.isNotEmpty()) {
-                val hit = healthyCached(cacheKey, cached)
-                if (hit != null) {
-                    publishCached(context, cacheKey, hit, season, episode, startMs, startedAt)
-                    return@launch
-                }
-            }
-            resolveFresh(context, cacheKey, season, episode, startMs, startedAt)
-        }
-    }
-
-    /** Cached URLs expire too: offer every cached source, healthy ones first in rank order. */
-    private suspend fun healthyCached(
-        key: ResolvedPlaybackCache.Key,
-        hit: ResolvedPlaybackCache.Hit
-    ): ResolvedPlaybackCache.Hit? {
-        val ranked = hit.sources.sortedBy { MirrorRankStore.sortKey(it.origin) }
-        val checked: List<Pair<SourceStream, Boolean>> =
-            coroutineScope {
-                val scope = this
-                ranked
-                    .map { source -> scope.async { source to mirrors.isHealthy(source.stream) } }
-                    .awaitAll()
-            }
-
-        checked.filterNot { it.second }.forEach { (source, _) ->
-            MirrorRankStore.markFailure(source.origin)
-            ResolvedPlaybackCache.demoteSource(key, source.stream.sourceId)
-        }
-
-        val ordered = orderCachedSources(checked)
-        val winner = checked.firstOrNull { it.second }?.first
-        if (winner == null) {
-            ResolvedPlaybackCache.remove(key)
-            return null
-        }
-        MirrorRankStore.markSuccess(winner.origin)
-        return hit.copy(sources = ordered)
-    }
-
-    private suspend fun publishCached(
-        context: android.content.Context,
-        key: ResolvedPlaybackCache.Key,
-        hit: ResolvedPlaybackCache.Hit,
-        season: Int,
-        episode: Int,
-        startMs: Long,
-        startedAt: Long
-    ) {
-        logD(
-            "cache hit sources=${hit.sources.size} untried=${hit.untried.size} " +
-                "+${System.currentTimeMillis() - startedAt}ms"
-        )
-        val session = startSession(context, key, hit.caption, hit.untried, createEntry = false)
-        publish(hit, season, episode, startMs, session)
-        // Cached tracks stay usable immediately; a background lookup fills or refreshes them.
-        refreshSubtitles(key, season, episode)
-    }
-
-    private suspend fun resolveFresh(
-        context: android.content.Context,
-        key: ResolvedPlaybackCache.Key,
-        season: Int,
-        episode: Int,
-        startMs: Long,
-        startedAt: Long
-    ) {
-        // Subtitles do not depend on the mirrors, so they load while the session runs.
-        val subtitles = subtitleRefresh.load(key, season, episode)
-        try {
-            val providers =
-                try {
-                    api.embedProviders(mediaId, kind, season, episode)
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    null
-                }
-            if (providers.isNullOrEmpty()) {
-                failResolve("No mirrors found")
-                return
-            }
-
-            // Direct pages start first: they are the fast path, and rank only orders the WebViews.
-            val ordered =
-                providers
-                    .distinctBy { it.url }
-                    .sortedWith(
-                        compareBy(
-                            { if (DirectProviders.supports(it.url)) 0 else 1 },
-                            { MirrorRankStore.sortKey(it.url) }
+        resolverFor()
+            .resolve(
+                context = context,
+                season = season,
+                episode = episode,
+                startMs = startMs,
+                onPublish = { result ->
+                    _state.update {
+                        it.copy(
+                            resolving = false,
+                            resolvingEpisode = null,
+                            resolved = result.stream,
+                            resolvedSources = result.sources,
+                            resolvedSession = result.session,
+                            resolvedCaption = result.caption,
+                            resolvedSeason = result.season,
+                            resolvedEpisode = result.episode,
+                            resolvedStartMs = result.startMs,
+                            resolvedAlternates = result.untried,
+                            resolvedSubtitles = result.subtitles,
+                            resolveError = null
                         )
-                    )
-            val caption = if (kind == MediaKind.MOVIE) "Movie" else "S$season E$episode"
-            val session =
-                startSession(
-                    context = context,
-                    key = key,
-                    caption = caption,
-                    providers = ordered.map { MirrorSource(label = it.label, url = it.url) },
-                    createEntry = true
-                )
-            if (session == null) {
-                failResolve("No mirror returned a playlist")
-                return
-            }
-            val snapshot =
-                when (val wait = awaitFirstSource(session, firstSourceTimeoutMs)) {
-                    is FirstSourceWait.Found -> wait.snapshot
-
-                    FirstSourceWait.TimedOut -> {
-                        logW(
-                            "no mirror returned a playlist within ${firstSourceTimeoutMs}ms " +
-                                "(${System.currentTimeMillis() - startedAt}ms from tap)"
-                        )
-                        failResolve("No mirror returned a playlist")
-                        return
                     }
-
-                    FirstSourceWait.FinishedEmpty -> {
-                        logW(
-                            "all mirrors settled with no playlist after " +
-                                "${System.currentTimeMillis() - startedAt}ms"
-                        )
-                        failResolve("No mirror returned a playlist")
-                        return
-                    }
-                }
-            logD(
-                "winner=${snapshot.sources.first().label} " +
-                    "+${System.currentTimeMillis() - startedAt}ms from tap"
-            )
-
-            val cachedHit = ResolvedPlaybackCache.get(key)
-            val hit =
-                cachedHit
-                    ?: ResolvedPlaybackCache.Hit(
-                        sources = snapshot.sources,
-                        caption = caption,
-                        untried =
-                            ordered
-                                .filterNot { provider ->
-                                    snapshot.sources.any { it.origin == provider.url }
-                                }
-                                .map { MirrorSource(label = it.label, url = it.url) }
-                    )
-            publish(hit, season, episode, startMs, session)
-
-            val tracks =
-                try {
-                    subtitles.await()
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            applySubtitles(key, season, episode, tracks)
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (error: Exception) {
-            failResolve(error.message ?: "No mirror returned a playlist")
-        } finally {
-            if (subtitles.isActive) subtitles.cancel()
-        }
-    }
-
-    private fun startSession(
-        context: android.content.Context,
-        key: ResolvedPlaybackCache.Key,
-        caption: String,
-        providers: List<MirrorSource>,
-        createEntry: Boolean
-    ): ResolutionSession? {
-        val distinct = providers.distinctBy { it.url }
-        if (distinct.isEmpty()) return null
-        val session =
-            ResolutionSession(
-                key = key,
-                caption = caption,
-                providers = distinct,
-                resolveProvider = { provider, emit ->
-                    mirrors.streamSources(context, provider.url, provider.label, emit)
                 },
-                createEntry = createEntry,
-                maxConcurrent = maxConcurrent,
-                staggerMs = staggerMs,
-                providerTimeoutMs = providerTimeoutMs
+                onSubtitles = { _, seasonResolved, episodeResolved, merged ->
+                    _state.update { current ->
+                        if (
+                            current.resolvedSeason == seasonResolved &&
+                            current.resolvedEpisode == episodeResolved
+                        ) {
+                            current.copy(resolvedSubtitles = merged)
+                        } else {
+                            current
+                        }
+                    }
+                },
+                onFailure = { message ->
+                    _state.update {
+                        it.copy(
+                            resolving = false,
+                            resolvingEpisode = null,
+                            resolveError = message
+                        )
+                    }
+                }
             )
-        activeSession = session
-        session.start()
-        return session
-    }
-
-    private fun publish(
-        hit: ResolvedPlaybackCache.Hit,
-        season: Int,
-        episode: Int,
-        startMs: Long,
-        session: ResolutionSession?
-    ) {
-        _state.update {
-            it.copy(
-                resolving = false,
-                resolvingEpisode = null,
-                resolved = hit.sources.firstOrNull()?.stream,
-                resolvedSources = hit.sources,
-                resolvedSession = session,
-                resolvedCaption = hit.caption,
-                resolvedSeason = season,
-                resolvedEpisode = episode,
-                resolvedStartMs = startMs,
-                resolvedAlternates = hit.untried,
-                resolvedSubtitles = hit.subtitles,
-                resolveError = null
-            )
-        }
-    }
-
-    /** Local unit tests have no Android logger; logging must never affect a resolve. */
-    private fun logD(message: String) {
-        runCatching { Log.d(TAG, message) }
-    }
-
-    private fun logW(message: String) {
-        runCatching { Log.w(TAG, message) }
-    }
-
-    private fun failResolve(message: String) {
-        _state.update {
-            it.copy(resolving = false, resolvingEpisode = null, resolveError = message)
-        }
-    }
-
-    /** IMDb id first, then every track OpenSubtitles has for this episode. */
-    private suspend fun subtitlesFor(season: Int, episode: Int): List<Subtitle> {
-        val imdb =
-            imdbIdCache ?: api.imdbId(mediaId, kind)?.also { imdbIdCache = it }
-                ?: return emptyList()
-        val forEpisode = if (kind == MediaKind.MOVIE) null else episode
-        val tracks =
-            OpenSubtitles.search(
-                imdbId = imdb,
-                season = if (kind == MediaKind.MOVIE) null else season,
-                episode = forEpisode
-            )
-        return tracks
-    }
-
-    /** Starts a shared background subtitle lookup; a second call for the same key reuses it. */
-    private fun refreshSubtitles(key: ResolvedPlaybackCache.Key, season: Int, episode: Int) {
-        subtitleRefresh.refresh(key, season, episode) { tracks ->
-            applySubtitles(key, season, episode, tracks)
-        }
-    }
-
-    /** Caches refreshed tracks and mirrors them into the detail state when still on that episode. */
-    private fun applySubtitles(
-        key: ResolvedPlaybackCache.Key,
-        season: Int,
-        episode: Int,
-        fetched: List<Subtitle>
-    ) {
-        val existing = ResolvedPlaybackCache.get(key)?.subtitles.orEmpty()
-        val merged = mergeSubtitleRefresh(existing, fetched)
-        if (merged.isEmpty() || merged == existing) return
-        ResolvedPlaybackCache.addSubtitles(key, merged)
-        _state.update { current ->
-            if (current.resolvedSeason == season && current.resolvedEpisode == episode) {
-                current.copy(resolvedSubtitles = merged)
-            } else {
-                current
-            }
-        }
     }
 
     fun resumeOnce(context: android.content.Context, target: ResumeTarget) {
@@ -498,49 +268,12 @@ class ShowDetailViewModel(
     override fun onCleared() {
         super.onCleared()
         // If playback never claimed the session, leaving the detail screen stops its WebViews.
-        activeSession?.cancelIfNotHandedOff()
+        resolver?.cancelIfNotHandedOff()
     }
 
     private companion object {
-        const val TAG = "ShowDetail"
         const val STAGGER_MS = 200L
         const val MAX_CONCURRENT = 4
-    }
-}
-
-/** Outcome of waiting for a session's first source or its completion. */
-internal sealed interface FirstSourceWait {
-    data class Found(val snapshot: ResolutionState) : FirstSourceWait
-
-    data object FinishedEmpty : FirstSourceWait
-
-    data object TimedOut : FirstSourceWait
-}
-
-/**
- * Waits for the first healthy source or for every provider to settle. The default cap is the
- * full session provider budget, not a fixed 30s race, so slow WebView profiles (up to 90s each,
- * 151.67s worst-case queue under 180s) are not cancelled before they can finish. A timed-out wait
- * cancels the live session so its jobs and WebViews do not leak; a session that settles with no
- * sources fails promptly without waiting for the cap.
- */
-internal suspend fun awaitFirstSource(
-    session: ResolutionSession,
-    timeoutMs: Long = PROVIDER_SESSION_TIMEOUT_MS
-): FirstSourceWait {
-    val snapshot =
-        withTimeoutOrNull(timeoutMs) {
-            session.state.first { it.sources.isNotEmpty() || it.finished }
-        }
-    return when {
-        snapshot == null -> {
-            session.cancel()
-            FirstSourceWait.TimedOut
-        }
-
-        snapshot.sources.isEmpty() -> FirstSourceWait.FinishedEmpty
-
-        else -> FirstSourceWait.Found(snapshot)
     }
 }
 

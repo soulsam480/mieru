@@ -43,9 +43,32 @@ internal fun sourceOption(
 )
 
 /** Healthy cached sources first in rank order, then the rest, so a cache hit exposes all. */
-internal fun orderCachedSources(checked: List<Pair<SourceStream, Boolean>>): List<SourceStream> =
-    checked.filter { it.second }.map { it.first } +
-        checked.filterNot { it.second }.map { it.first }
+internal fun orderCachedSources(
+    checked: List<Pair<SourceStream, Boolean>>,
+    preferred: SourceSelector? = null
+): List<SourceStream> {
+    val healthy = checked.filter { it.second }.map { it.first }
+    val unhealthy = checked.filterNot { it.second }.map { it.first }
+    val orderedHealthy =
+        if (preferred == null) healthy else healthy.sortedBy { preferred.rank(it.stream) }
+    return orderedHealthy + unhealthy
+}
+
+/** Ordered cached sources plus the healthy winner; a preferred healthy source wins first. */
+internal data class CachedHitChoice(val ordered: List<SourceStream>, val winner: SourceStream?)
+
+internal fun chooseCachedHit(
+    checked: List<Pair<SourceStream, Boolean>>,
+    preferred: SourceSelector?
+): CachedHitChoice {
+    val ordered = orderCachedSources(checked, preferred)
+    val winner = if (checked.any { it.second }) ordered.firstOrNull() else null
+    return CachedHitChoice(ordered, winner)
+}
+
+/** "S1 E1" or "Movie": what the player puts under the title. */
+internal fun episodeCaption(kind: String, season: Int, episode: Int): String =
+    if (kind.equals("MOVIE", ignoreCase = true)) "Movie" else "S$season E$episode"
 
 /** Provider labels still resolving, in session order, without duplicates. */
 internal fun pendingSourceLabels(state: ResolutionState): List<String> =

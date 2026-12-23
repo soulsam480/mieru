@@ -95,6 +95,7 @@ fun ShowDetailScreen(
     val detail = state.detail
 
     val resolved = state.resolved
+    val displayEpisodes = state.displayEpisodes
     val watchlistRevision by watchlist.revision.collectAsStateWithLifecycle()
     val saved =
         remember(watchlistRevision, mediaId, kind) { watchlist.contains(mediaId, kind.name) }
@@ -268,7 +269,7 @@ fun ShowDetailScreen(
 
                         item {
                             Text(
-                                "Episodes · ${state.episodes.size}",
+                                "Episodes · ${displayEpisodes.size}",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(
@@ -304,7 +305,7 @@ fun ShowDetailScreen(
                                 }
                             }
 
-                            state.episodes.isEmpty() -> item {
+                            displayEpisodes.isEmpty() -> item {
                                 Text(
                                     "No episodes listed for this season.",
                                     style = MaterialTheme.typography.bodyMedium,
@@ -316,7 +317,7 @@ fun ShowDetailScreen(
                                 )
                             }
 
-                            else -> items(state.episodes, key = { it.number }) { episode ->
+                            else -> items(displayEpisodes, key = { it.number }) { episode ->
                                 EpisodeRow(
                                     episode = episode,
                                     enabled = !state.resolving,

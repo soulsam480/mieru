@@ -14,7 +14,7 @@ import kotlinx.serialization.json.Json
  * first working mirror starts playback and the rest arrive as extra sources.
  */
 @Serializable
-data class MirrorSource(val label: String, val url: String)
+data class MirrorSource(val label: String, val url: String, val id: String = "")
 
 /** A playlist that resolved, with the mirror that served it. */
 @Serializable

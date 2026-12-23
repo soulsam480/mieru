@@ -245,7 +245,8 @@ fun MiruroNavHost(app: MiruroApp) {
                         onBack = { nav.popBackStack() },
                         // The detail page sits directly beneath, so Info is just Back.
                         onOpenInfo = { nav.popBackStack() },
-                        direct = pending
+                        direct = pending,
+                        oneShows = app.oneShows
                     )
                 }
             }
@@ -316,7 +317,8 @@ fun MiruroNavHost(app: MiruroApp) {
                         nav.navigate("detail/$playerAnimeId?title=${Uri.encode(playerTitle)}") {
                             popUpTo(ROUTE_PLAYER) { inclusive = true }
                         }
-                    }
+                    },
+                    oneShows = app.oneShows
                 )
             }
         }

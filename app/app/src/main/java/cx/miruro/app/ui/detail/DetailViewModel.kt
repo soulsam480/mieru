@@ -42,17 +42,25 @@ data class DetailUiState(
     val visibleEpisodes: List<Episode>
         get() = episodes.filter { it.hasRealSchedule() }
 
+    /** Newest-first rows for display; [episodes] stays ascending for playback navigation. */
+    val displayEpisodes: List<Episode>
+        get() = episodes.sortedByDescending { it.episodeNumber }
+
     /** First released episode that is unwatched or unfinished; falls back to the last one. */
     fun nextEpisode(): Int {
         val available = releasedEpisodes
-        if (available.isEmpty()) return visibleEpisodes.firstOrNull()?.number ?: 1
+        if (available.isEmpty()) {
+            return visibleEpisodes.minByOrNull { it.number }?.number ?: 1
+        }
 
         val candidate =
-            available.firstOrNull { episode ->
-                val progress = watched[episode.number]
-                progress == null || progress.fraction < 0.9f
-            }
-        return candidate?.number ?: available.last().number
+            available
+                .filter { episode ->
+                    val progress = watched[episode.number]
+                    progress == null || progress.fraction < 0.9f
+                }
+                .minByOrNull { it.number }
+        return candidate?.number ?: available.maxOf { it.number }
     }
 }
 

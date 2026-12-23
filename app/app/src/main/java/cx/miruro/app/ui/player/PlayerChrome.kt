@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,7 +101,10 @@ internal fun PlayerTopBar(
     onToggleFullscreen: () -> Unit,
     onOpenInfo: (() -> Unit)?,
     /** Overrides the "EP n" subtitle, for a stream with no episode list behind it. */
-    caption: String? = null
+    caption: String? = null,
+    /** TV reserves both episode slots, disabled when unavailable, so Info never shifts position. */
+    showPreviousEpisode: Boolean = onPreviousEpisode != null,
+    showNextEpisode: Boolean = onNextEpisode != null
 ) {
     Row(
         modifier = Modifier
@@ -140,11 +144,16 @@ internal fun PlayerTopBar(
         if (onOpenInfo != null) {
             PlayerPill("Info", enabled = true, onClick = onOpenInfo)
         }
-        if (onPreviousEpisode != null) {
-            PlayerPill("Prev", enabled = true, onClick = onPreviousEpisode)
+        if (showPreviousEpisode) {
+            PlayerPill(
+                "Prev",
+                enabled = onPreviousEpisode != null,
+                onClick =
+                    onPreviousEpisode ?: {}
+            )
         }
-        if (onNextEpisode != null) {
-            PlayerPill("Next", enabled = true, onClick = onNextEpisode)
+        if (showNextEpisode) {
+            PlayerPill("Next", enabled = onNextEpisode != null, onClick = onNextEpisode ?: {})
         }
         PlayerPill(if (isFullscreen) "Exit" else "Full") { onToggleFullscreen() }
     }
@@ -526,11 +535,24 @@ internal fun PlayerPill(
     muted: Boolean = false,
     onClick: () -> Unit
 ) {
+    val interaction =
+        if (enabled) {
+            Modifier.clickable(onClick = onClick)
+        } else {
+            Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+        }
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(Color.White.copy(alpha = if (enabled) 0.10f else 0.04f))
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(interaction)
             .padding(horizontal = 9.dp, vertical = 7.dp)
     ) {
         Text(
