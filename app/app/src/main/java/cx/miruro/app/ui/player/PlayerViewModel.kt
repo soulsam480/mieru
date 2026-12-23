@@ -1,5 +1,6 @@
 package cx.miruro.app.ui.player
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cx.miruro.app.data.Episode
@@ -11,12 +12,31 @@ import cx.miruro.app.data.SkipTime
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.StreamPicker
 import cx.miruro.app.data.embed.PlaybackRequest
+import cx.miruro.app.data.embed.ResolutionSession
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
+import cx.miruro.app.data.embed.SourceSelector
 import cx.miruro.app.data.embed.appendEmbedOptions
+import cx.miruro.app.data.embed.episodeCaption
 import cx.miruro.app.data.embed.initialEmbedOptions
 import cx.miruro.app.data.embed.pendingSourceLabels
 import cx.miruro.app.data.embed.unavailableSourceLabels
+import cx.miruro.app.data.oneshows.EpisodeDirection
+import cx.miruro.app.data.oneshows.EpisodeTarget
+import cx.miruro.app.data.oneshows.MediaEpisode
+import cx.miruro.app.data.oneshows.MediaKind
+import cx.miruro.app.data.oneshows.OneShowsApi
+import cx.miruro.app.data.oneshows.SeasonInfo
+import cx.miruro.app.data.oneshows.adjacentSeasonNumber
+import cx.miruro.app.data.oneshows.tvEpisodeNeighbor
+import cx.miruro.app.data.oneshows.tvNavigationEnabled
 import cx.miruro.app.data.parseSkipTimes
+import cx.miruro.app.ui.media.PlaybackResolver
+import cx.miruro.app.ui.media.ResolvedPlayback
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,6 +45,18 @@ import kotlinx.coroutines.launch
 
 data class PlayerUiState(
     val episode: Int = 1,
+    val season: Int = 0,
+    /** "ANIME", "TV" or "MOVIE"; drives which navigation and resolution path is active. */
+    val kind: String = MediaKind.ANIME.name,
+    val mediaId: String = "",
+    val title: String = "",
+    /** "S1 E1" or "Movie" for 1waves playback; null keeps the anime "EP n" label. */
+    val caption: String? = null,
+    val poster: String? = null,
+    /** True when playback came through 1waves embed resolution. */
+    val embedPlayback: Boolean = false,
+    val previousTarget: EpisodeTarget? = null,
+    val nextTarget: EpisodeTarget? = null,
     val episodes: List<Episode> = emptyList(),
     /** Intro/outro windows the provider marked for [episode]. Empty when it published none. */
     val skipTimes: List<SkipTime> = emptyList(),
@@ -40,42 +72,112 @@ data class PlayerUiState(
     val subtitleRevision: Int = 0,
     /** Bumped by an explicit retry of the current source, so the screen re-opens it. */
     val reopenRevision: Int = 0,
+    /** Option the screen should auto-switch to once the previous source arrives late. */
+    val autoSelect: Int? = null,
+    /** Short non-blocking notice, such as a preferred-source auto switch. */
+    val sourceNotice: String? = null,
     val loading: Boolean = true,
     val error: String? = null
 ) {
     val stream: ResolvedStream? get() = options.getOrNull(selected)?.stream
+
+    /** Cache identity of the episode currently on screen, when using 1waves playback. */
+    val cacheKey: ResolvedPlaybackCache.Key?
+        get() =
+            if (embedPlayback) {
+                ResolvedPlaybackCache.Key(mediaId, kind, season, episode)
+            } else {
+                null
+            }
+
+    val isTvEmbed: Boolean get() = tvNavigationEnabled(kind, embedPlayback)
+
+    /** Identity of the current episode across season changes, for screen effects. */
+    val playbackKey: String get() = "$kind|$mediaId|$season|$episode"
 }
+
+/** Resets episode-scoped playback state when moving to [target] in place. */
+internal fun PlayerUiState.forEpisode(
+    target: EpisodeTarget,
+    caption: String,
+    startMs: Long
+): PlayerUiState = copy(
+    season = target.season,
+    episode = target.episode,
+    caption = caption,
+    startPositionMs = startMs,
+    options = emptyList(),
+    pendingSources = emptyList(),
+    unavailableSources = emptyList(),
+    selected = 0,
+    skipTimes = emptyList(),
+    loading = true,
+    error = null,
+    reopenRevision = 0,
+    subtitleRevision = 0,
+    autoSelect = null,
+    sourceNotice = null,
+    previousTarget = null,
+    nextTarget = null
+)
+
+/** What progress is recorded against for the episode currently on screen. */
+internal data class ProgressSnapshot(
+    val mediaId: String,
+    val title: String,
+    val cover: String?,
+    val season: Int,
+    val episode: Int,
+    val kind: String
+)
+
+internal fun PlayerUiState.progressSnapshot(): ProgressSnapshot = ProgressSnapshot(
+    mediaId = mediaId,
+    title = title,
+    cover = if (embedPlayback) poster else artworkUrl,
+    season = season,
+    episode = episode,
+    kind = kind
+)
+
+/** Applies a late preferred-source switch while keeping the playback position. */
+internal fun PlayerUiState.withAutoSelection(index: Int, positionMs: Long?): PlayerUiState = copy(
+    selected = index,
+    startPositionMs = positionMs ?: startPositionMs,
+    autoSelect = null,
+    sourceNotice = SOURCE_SWITCH_NOTICE,
+    error = null
+)
 
 class PlayerViewModel(
     private val api: MiruroApi,
     private val progress: ProgressStore,
     private val prefs: PlaybackPrefsStore,
-    private val animeId: String,
-    private val animeTitle: String,
+    animeId: String,
+    animeTitle: String,
     startEpisode: Int,
     /** A stream already resolved elsewhere (an embed page, say): nothing to look up. */
-    private val direct: PlaybackRequest? = null
+    direct: PlaybackRequest? = null,
+    private val oneShows: OneShowsApi? = null
 ) : ViewModel() {
     private val _state =
-        MutableStateFlow(
-            direct?.let { request ->
-                PlayerUiState(
-                    episode = request.episode,
-                    options = initialEmbedOptions(request),
-                    pendingSources =
-                        request.session?.state?.value?.let(::pendingSourceLabels).orEmpty(),
-                    unavailableSources =
-                        request.session?.state?.value?.let(::unavailableSourceLabels).orEmpty(),
-                    startPositionMs = request.startMs,
-                    loading = false
-                )
-            }
-                ?: PlayerUiState(episode = startEpisode)
-        )
+        MutableStateFlow(initialState(animeId, animeTitle, startEpisode, direct))
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private var cover: String? = null
     private val fallback = PlayerSourceFallback()
+    private var currentSession: ResolutionSession? = null
+    private var sessionJob: Job? = null
+    private var currentResolveJob: Job? = null
+    private var episodeGeneration = 0L
+    private var preference: SourcePreferenceState? = null
+    private var promotableSourceIds: Set<String> = emptySet()
+    private var lastPreferred: SourceSelector? = null
+    private var playbackResolver: PlaybackResolver? = null
+    private var tvSeasons: List<SeasonInfo> = emptyList()
+    private var tvEpisodes: Map<Int, List<MediaEpisode>> = emptyMap()
+    private val tvLoadingSeasons = mutableSetOf<Int>()
+    private var tvDetailLoading = false
 
     init {
         if (direct == null) {
@@ -91,46 +193,72 @@ class PlayerViewModel(
             }
             load(startEpisode)
         } else {
-            viewModelScope.launch {
-                ResolvedPlaybackCache.revision.collect {
-                    val tracks = ResolvedPlaybackCache.get(direct.cacheKey)?.subtitles.orEmpty()
-                    if (tracks.isEmpty()) return@collect
-                    if (tracks == _state.value.stream?.subtitles) return@collect
-                    _state.update { current ->
-                        current.copy(
-                            options =
-                                current.options.map { option ->
-                                    option.copy(stream = option.stream.copy(subtitles = tracks))
-                                },
-                            subtitleRevision = current.subtitleRevision + 1
-                        )
-                    }
-                }
-            }
-            direct.session?.let { session ->
-                viewModelScope.launch {
-                    session.state.collect { snapshot ->
-                        val tracks =
-                            ResolvedPlaybackCache.get(direct.cacheKey)?.subtitles
-                                ?: direct.subtitles
-                        _state.update { current ->
-                            current.copy(
-                                options =
-                                    appendEmbedOptions(current.options, snapshot.sources, tracks),
-                                pendingSources = pendingSourceLabels(snapshot),
-                                unavailableSources = unavailableSourceLabels(snapshot)
-                            )
-                        }
-                    }
-                }
-            }
+            currentSession = direct.session
+            startRevisionCollector()
+            direct.session?.let { observeSession(it, episodeGeneration) }
+            if (_state.value.isTvEmbed) ensureTvNavigation(_state.value.season)
         }
     }
 
     override fun onCleared() {
         super.onCleared()
         // Leaving the player stops background resolution and tears down any hidden WebView.
-        direct?.session?.cancel()
+        sessionJob?.cancel()
+        currentResolveJob?.cancel()
+        currentSession?.cancel()
+        playbackResolver?.cancelActive()
+    }
+
+    private fun startRevisionCollector() {
+        viewModelScope.launch {
+            ResolvedPlaybackCache.revision.collect {
+                val current = _state.value
+                if (!current.embedPlayback) return@collect
+                val key = current.cacheKey ?: return@collect
+                val tracks = ResolvedPlaybackCache.get(key)?.subtitles.orEmpty()
+                if (tracks.isEmpty() || tracks == current.stream?.subtitles) return@collect
+                _state.update { state ->
+                    if (!state.embedPlayback || state.cacheKey != key) return@update state
+                    state.copy(
+                        options =
+                            state.options.map { option ->
+                                option.copy(stream = option.stream.copy(subtitles = tracks))
+                            },
+                        subtitleRevision = state.subtitleRevision + 1
+                    )
+                }
+            }
+        }
+    }
+
+    private fun observeSession(session: ResolutionSession, generation: Long) {
+        sessionJob?.cancel()
+        val key = _state.value.cacheKey ?: return
+        sessionJob =
+            viewModelScope.launch {
+                session.state.collect { snapshot ->
+                    if (generation != episodeGeneration) return@collect
+                    val current = _state.value
+                    if (currentSession !== session || current.cacheKey != key) return@collect
+                    val tracks =
+                        ResolvedPlaybackCache.get(key)?.subtitles
+                            ?: current.stream?.subtitles.orEmpty()
+                    _state.update { state ->
+                        if (generation != episodeGeneration || state.cacheKey != key) {
+                            return@update state
+                        }
+                        state.copy(
+                            options =
+                                appendEmbedOptions(state.options, snapshot.sources, tracks),
+                            pendingSources = pendingSourceLabels(snapshot),
+                            unavailableSources = unavailableSourceLabels(snapshot)
+                        )
+                    }
+                    promotableSourceIds =
+                        promotableSourceIds + snapshot.sources.map { it.sourceId }
+                    checkAutoPromotion()
+                }
+            }
     }
 
     fun load(episode: Int) {
@@ -149,16 +277,17 @@ class PlayerViewModel(
             )
         }
 
+        val media = _state.value.mediaId
         viewModelScope.launch {
             if (_state.value.episodes.isEmpty()) {
-                runCatching { api.episodes(animeId) }.onSuccess { envelope ->
+                runCatching { api.episodes(media) }.onSuccess { envelope ->
                     _state.update {
                         it.copy(episodes = envelope.data.sortedBy { e -> e.episodeNumber })
                     }
                 }
             }
 
-            val play = runCatching { api.play(animeId, episode) }
+            val play = runCatching { api.play(media, episode) }
             val options =
                 play.getOrNull()
                     ?.let { StreamPicker.options(it, prefs.trackPreference()) }
@@ -175,7 +304,7 @@ class PlayerViewModel(
 
             android.util.Log.d(
                 "MiruroPlayer",
-                "load anime=$animeId ep=$episode ok=${play.isSuccess} options=${options.size} " +
+                "load anime=$media ep=$episode ok=${play.isSuccess} options=${options.size} " +
                     "err=${play.exceptionOrNull()?.javaClass?.simpleName}:${play.exceptionOrNull()?.message}"
             )
 
@@ -184,7 +313,7 @@ class PlayerViewModel(
                     options = options,
                     skipTimes = skipTimes,
                     selected = 0,
-                    startPositionMs = progress.positionOf(animeId, episode),
+                    startPositionMs = progress.positionOf(media, episode),
                     artworkUrl = cover,
                     loading = false,
                     error =
@@ -201,7 +330,9 @@ class PlayerViewModel(
     /** Switch provider/server. Keeps the current playback position when one is supplied. */
     fun select(index: Int, positionMs: Long? = null) {
         if (index !in _state.value.options.indices) return
+        preference?.onManualSelection()
         fallback.reset()
+        _state.update { it.copy(autoSelect = null) }
         selectOption(index, positionMs)
     }
 
@@ -242,34 +373,407 @@ class PlayerViewModel(
         }
     }
 
+    /** Completes an auto switch requested by the late preferred source. */
+    fun autoSelect(index: Int, positionMs: Long?) {
+        val state = _state.value
+        if (state.autoSelect != index || index !in state.options.indices) return
+        fallback.reset()
+        _state.update { current ->
+            if (current.autoSelect != index || index !in current.options.indices) {
+                current
+            } else {
+                current.withAutoSelection(index, positionMs)
+            }
+        }
+    }
+
+    fun clearSourceNotice() {
+        _state.update { if (it.sourceNotice == null) it else it.copy(sourceNotice = null) }
+    }
+
+    private fun checkAutoPromotion() {
+        val pending = preference ?: return
+        val state = _state.value
+        if (state.autoSelect != null || state.options.isEmpty()) return
+        val index =
+            pending.decide(state.options, state.selected, promotableSourceIds) ?: return
+        _state.update { current ->
+            if (current.autoSelect != null || index !in current.options.indices) {
+                current
+            } else {
+                current.copy(autoSelect = index)
+            }
+        }
+    }
+
     fun saveProgress(positionMs: Long, durationMs: Long) {
+        recordProgress(_state.value, positionMs, durationMs)
+    }
+
+    private fun recordProgress(state: PlayerUiState, positionMs: Long, durationMs: Long) {
         if (positionMs <= 0L || durationMs <= 0L) return
 
-        if (direct != null) {
+        if (state.embedPlayback) {
+            val snapshot = state.progressSnapshot()
             viewModelScope.launch {
                 progress.record(
-                    animeId = direct.mediaId,
-                    title = direct.title,
-                    cover = direct.poster,
-                    episode = direct.episode,
+                    animeId = snapshot.mediaId,
+                    title = snapshot.title,
+                    cover = snapshot.cover,
+                    episode = snapshot.episode,
                     positionMs = positionMs,
                     durationMs = durationMs,
-                    season = direct.season,
-                    kind = direct.kind
+                    season = snapshot.season,
+                    kind = snapshot.kind
                 )
             }
             return
         }
 
+        val media = state.mediaId
+        val title = state.title.ifBlank { "Episode" }
+        val episode = state.episode
+        val coverUrl = cover
         viewModelScope.launch {
             progress.record(
-                animeId = animeId,
-                title = animeTitle.ifBlank { "Episode" },
-                cover = cover,
-                episode = _state.value.episode,
+                animeId = media,
+                title = title,
+                cover = coverUrl,
+                episode = episode,
                 positionMs = positionMs,
                 durationMs = durationMs
             )
+        }
+    }
+
+    /** Plays the next episode in place, saving progress for the outgoing one first. */
+    fun playNext(context: Context, positionMs: Long, durationMs: Long) {
+        val current = _state.value
+        if (current.isTvEmbed) {
+            val target = current.nextTarget ?: return
+            switchTvEpisode(context, target, positionMs, durationMs)
+        } else {
+            nextEpisode()?.let(::load)
+        }
+    }
+
+    /** Plays the previous episode in place, saving progress for the outgoing one first. */
+    fun playPrevious(context: Context, positionMs: Long, durationMs: Long) {
+        val current = _state.value
+        if (current.isTvEmbed) {
+            val target = current.previousTarget ?: return
+            switchTvEpisode(context, target, positionMs, durationMs)
+        } else {
+            previousEpisode()?.let(::load)
+        }
+    }
+
+    fun hasNextEpisode(): Boolean {
+        val current = _state.value
+        return if (current.isTvEmbed) current.nextTarget != null else nextEpisode() != null
+    }
+
+    fun hasPreviousEpisode(): Boolean {
+        val current = _state.value
+        return if (current.isTvEmbed) {
+            current.previousTarget != null
+        } else {
+            previousEpisode() != null
+        }
+    }
+
+    /** Retry a failed embed resolution for the episode currently on screen. */
+    fun retryEmbedResolution(context: Context) {
+        val current = _state.value
+        if (!current.embedPlayback) {
+            load(current.episode)
+            return
+        }
+        cancelResolution()
+        fallback.reset()
+        val generation = ++episodeGeneration
+        val selector = lastPreferred
+        preference = SourcePreferenceState(selector)
+        promotableSourceIds = emptySet()
+        _state.update { state ->
+            state.copy(
+                options = emptyList(),
+                pendingSources = emptyList(),
+                unavailableSources = emptyList(),
+                selected = 0,
+                loading = true,
+                error = null,
+                reopenRevision = 0,
+                subtitleRevision = 0,
+                autoSelect = null
+            )
+        }
+        resolveTvEpisode(
+            context = context,
+            season = current.season,
+            episode = current.episode,
+            startMs = current.startPositionMs,
+            selector = selector,
+            generation = generation
+        )
+    }
+
+    private fun switchTvEpisode(
+        context: Context,
+        target: EpisodeTarget,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        val outgoing = _state.value
+        if (!outgoing.isTvEmbed) return
+        recordProgress(outgoing, positionMs, durationMs)
+        val selector = outgoing.stream?.let { SourceSelector.from(it) }
+        cancelResolution()
+        fallback.reset()
+        val media = outgoing.mediaId
+        val startMs = progress.positionOf(media, target.season, target.episode)
+        val generation = ++episodeGeneration
+        preference = SourcePreferenceState(selector)
+        promotableSourceIds = emptySet()
+        lastPreferred = selector
+        _state.update { current ->
+            if (current.mediaId != media || !current.isTvEmbed) {
+                current
+            } else {
+                current.forEpisode(
+                    target = target,
+                    caption = episodeCaption(current.kind, target.season, target.episode),
+                    startMs = startMs
+                )
+            }
+        }
+        refreshTvTargets()
+        ensureTvNavigation(target.season)
+        resolveTvEpisode(context, target.season, target.episode, startMs, selector, generation)
+    }
+
+    private fun resolveTvEpisode(
+        context: Context,
+        season: Int,
+        episode: Int,
+        startMs: Long,
+        selector: SourceSelector?,
+        generation: Long
+    ) {
+        val activeResolver = resolver()
+        if (activeResolver == null) {
+            failTvResolution("Playback resolver unavailable", generation)
+            return
+        }
+        currentResolveJob =
+            activeResolver.resolve(
+                context = context,
+                season = season,
+                episode = episode,
+                startMs = startMs,
+                preferred = selector,
+                onPublish = { result -> onTvResolved(result, generation) },
+                onFailure = { message -> failTvResolution(message, generation) }
+            )
+    }
+
+    private fun resolver(): PlaybackResolver? {
+        playbackResolver?.let { return it }
+        val shows = oneShows ?: return null
+        val current = _state.value
+        if (!current.embedPlayback) return null
+        val mediaKind =
+            runCatching { MediaKind.valueOf(current.kind.uppercase()) }.getOrNull() ?: return null
+        return PlaybackResolver(
+            scope = viewModelScope,
+            api = shows,
+            mediaId = current.mediaId,
+            kind = mediaKind
+        )
+            .also { playbackResolver = it }
+    }
+
+    private fun onTvResolved(result: ResolvedPlayback, generation: Long) {
+        if (generation != episodeGeneration) return
+        val current = _state.value
+        if (!current.embedPlayback || current.cacheKey != result.key) return
+        val primary = result.stream ?: return
+        val request =
+            PlaybackRequest(
+                stream = primary,
+                title = current.title,
+                caption = result.caption,
+                mediaId = current.mediaId,
+                kind = current.kind,
+                poster = current.poster,
+                season = result.season,
+                episode = result.episode,
+                startMs = result.startMs,
+                sources = result.sources,
+                alternates = result.untried,
+                session = result.session,
+                subtitles = result.subtitles
+            )
+        val options = initialEmbedOptions(request)
+        currentSession = result.session
+        promotableSourceIds = result.healthySourceIds
+        _state.update { state ->
+            if (generation != episodeGeneration || state.cacheKey != result.key) {
+                return@update state
+            }
+            state.copy(
+                options = options,
+                pendingSources =
+                    result.session?.state?.value?.let(::pendingSourceLabels).orEmpty(),
+                unavailableSources =
+                    result.session?.state?.value?.let(::unavailableSourceLabels).orEmpty(),
+                selected = 0,
+                startPositionMs = result.startMs,
+                caption = result.caption,
+                season = result.season,
+                episode = result.episode,
+                loading = false,
+                error = null,
+                reopenRevision = 0,
+                subtitleRevision = 0,
+                autoSelect = null
+            )
+        }
+        result.session?.let { observeSession(it, generation) }
+        checkAutoPromotion()
+    }
+
+    private fun failTvResolution(message: String, generation: Long) {
+        if (generation != episodeGeneration) return
+        sessionJob?.cancel()
+        sessionJob = null
+        currentSession = null
+        _state.update { state ->
+            state.copy(
+                loading = false,
+                error = message,
+                options = emptyList(),
+                pendingSources = emptyList(),
+                unavailableSources = emptyList(),
+                selected = 0,
+                autoSelect = null
+            )
+        }
+    }
+
+    private fun cancelResolution() {
+        sessionJob?.cancel()
+        sessionJob = null
+        currentResolveJob?.cancel()
+        currentResolveJob = null
+        currentSession?.cancel()
+        currentSession = null
+        playbackResolver?.cancelActive()
+    }
+
+    private fun ensureTvNavigation(season: Int) {
+        val current = _state.value
+        if (!current.isTvEmbed) return
+        val shows = oneShows ?: return
+        val media = current.mediaId
+        val needDetail = tvSeasons.isEmpty() && !tvDetailLoading
+        val adjacent =
+            if (tvSeasons.isEmpty()) emptyList() else adjacentSeasonNumbers(tvSeasons, season)
+        val seasonsToLoad =
+            (listOf(season) + adjacent)
+                .distinct()
+                .filter { it !in tvEpisodes && it !in tvLoadingSeasons }
+        if (!needDetail && seasonsToLoad.isEmpty()) {
+            refreshTvTargets()
+            return
+        }
+
+        viewModelScope.launch {
+            if (needDetail) {
+                tvDetailLoading = true
+                try {
+                    val detail = shows.detail(media, MediaKind.TV)
+                    if (_state.value.mediaId == media) {
+                        tvSeasons = detail.seasons
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    // Season metadata unavailable: boundary navigation stays hidden.
+                } finally {
+                    tvDetailLoading = false
+                }
+            }
+            val afterDetail =
+                (
+                    seasonsToLoad +
+                        if (tvSeasons.isNotEmpty() && _state.value.mediaId == media) {
+                            adjacentSeasonNumbers(tvSeasons, season)
+                        } else {
+                            emptyList()
+                        }
+                    )
+                    .distinct()
+                    .filter { it !in tvEpisodes && it !in tvLoadingSeasons }
+            coroutineScope {
+                afterDetail
+                    .map { seasonNumber -> async { loadTvSeason(shows, media, seasonNumber) } }
+                    .awaitAll()
+            }
+            refreshTvTargets()
+        }
+    }
+
+    private suspend fun loadTvSeason(shows: OneShowsApi, media: String, season: Int) {
+        if (season in tvEpisodes || season in tvLoadingSeasons) return
+        tvLoadingSeasons += season
+        try {
+            val episodes = shows.season(media, season).sortedBy { it.number }
+            if (_state.value.mediaId == media) {
+                tvEpisodes = tvEpisodes + (season to episodes)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (_state.value.mediaId == media) {
+                tvEpisodes = tvEpisodes + (season to emptyList())
+            }
+        } finally {
+            tvLoadingSeasons -= season
+        }
+    }
+
+    private fun adjacentSeasonNumbers(seasons: List<SeasonInfo>, season: Int): List<Int> = listOf(
+        adjacentSeasonNumber(seasons, season, EpisodeDirection.PREVIOUS),
+        adjacentSeasonNumber(seasons, season, EpisodeDirection.NEXT)
+    )
+        .filterNotNull()
+        .distinct()
+
+    private fun refreshTvTargets() {
+        _state.update { current ->
+            if (!current.isTvEmbed) return@update current
+            val previous =
+                tvEpisodeNeighbor(
+                    tvSeasons,
+                    tvEpisodes,
+                    current.season,
+                    current.episode,
+                    EpisodeDirection.PREVIOUS
+                )
+            val next =
+                tvEpisodeNeighbor(
+                    tvSeasons,
+                    tvEpisodes,
+                    current.season,
+                    current.episode,
+                    EpisodeDirection.NEXT
+                )
+            if (current.previousTarget == previous && current.nextTarget == next) {
+                current
+            } else {
+                current.copy(previousTarget = previous, nextTarget = next)
+            }
         }
     }
 
@@ -285,5 +789,53 @@ class PlayerViewModel(
         _state.value.episodes
             .lastOrNull { it.number < current }
             ?.number
+    }
+
+    private companion object {
+        fun mediaKindName(raw: String): String =
+            runCatching { MediaKind.valueOf(raw.uppercase()).name }.getOrDefault(raw)
+
+        fun initialState(
+            animeId: String,
+            animeTitle: String,
+            startEpisode: Int,
+            direct: PlaybackRequest?
+        ): PlayerUiState {
+            if (direct == null) {
+                return PlayerUiState(
+                    episode = startEpisode,
+                    season = 0,
+                    kind = MediaKind.ANIME.name,
+                    mediaId = animeId,
+                    title = animeTitle,
+                    caption = null,
+                    poster = null,
+                    embedPlayback = false,
+                    loading = true
+                )
+            }
+            val kind = mediaKindName(direct.kind)
+            return PlayerUiState(
+                episode = direct.episode,
+                season = direct.season,
+                kind = kind,
+                mediaId = direct.mediaId,
+                title = direct.title,
+                caption =
+                    direct.caption.ifBlank {
+                        episodeCaption(kind, direct.season, direct.episode)
+                    },
+                poster = direct.poster,
+                artworkUrl = direct.poster,
+                embedPlayback = true,
+                options = initialEmbedOptions(direct),
+                pendingSources =
+                    direct.session?.state?.value?.let(::pendingSourceLabels).orEmpty(),
+                unavailableSources =
+                    direct.session?.state?.value?.let(::unavailableSourceLabels).orEmpty(),
+                startPositionMs = direct.startMs,
+                loading = false
+            )
+        }
     }
 }

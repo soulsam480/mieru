@@ -46,6 +46,7 @@ import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.StyleStore
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.demoteFailedSource
+import cx.miruro.app.data.oneshows.OneShowsApi
 import cx.miruro.app.data.subtitles.SubtitleLanguages
 import cx.miruro.app.data.windowAt
 import kotlinx.coroutines.delay
@@ -63,10 +64,21 @@ fun PlayerScreen(
     onBack: () -> Unit,
     onOpenInfo: (() -> Unit)? = null,
     /** A stream resolved elsewhere (an embed page), played as-is with no catalogue lookups. */
-    direct: PlaybackRequest? = null
+    direct: PlaybackRequest? = null,
+    /** 1waves metadata API for TV episode neighbours during in-place navigation. */
+    oneShows: OneShowsApi? = null
 ) {
     val vm: PlayerViewModel = viewModel {
-        PlayerViewModel(api, progress, prefs, animeId, animeTitle, startEpisode, direct)
+        PlayerViewModel(
+            api,
+            progress,
+            prefs,
+            animeId,
+            animeTitle,
+            startEpisode,
+            direct,
+            oneShows
+        )
     }
     val state by vm.state.collectAsStateWithLifecycle()
 
@@ -100,15 +112,17 @@ fun PlayerScreen(
         controller.onPlaybackFailure = {
             // A refused source is demoted, not dropped: the rest of the entry can still play, and a
             // transient blip must not force a full re-resolve.
-            direct?.let { request ->
-                val sourceId = vm.state.value.stream?.sourceId ?: request.stream.sourceId
-                demoteFailedSource(request.cacheKey, sourceId)
+            val current = vm.state.value
+            if (current.embedPlayback) {
+                val key = current.cacheKey
+                val sourceId = current.stream?.sourceId
+                if (key != null && sourceId != null) demoteFailedSource(key, sourceId)
             }
             val position = controller.player.currentPosition.takeIf { it > 0L }
             vm.nextOptionOnFailure(position)
         }
         controller.onPlaybackEnded = {
-            if (vm.nextEpisode() != null) {
+            if (vm.hasNextEpisode()) {
                 upNextSeconds = upNextRemainingSeconds(elapsedTicks = 0)
             }
         }
@@ -124,7 +138,7 @@ fun PlayerScreen(
         }
     }
 
-    var openedEpisode by remember { mutableIntStateOf(state.episode) }
+    var openedPlaybackKey by remember { mutableStateOf(state.playbackKey) }
     var openedSource by remember { mutableStateOf<String?>(null) }
     var openedRevision by remember { mutableIntStateOf(state.reopenRevision) }
     // Subtitles can arrive after the first open; keying the open on the stream identity keeps the
@@ -132,11 +146,11 @@ fun PlayerScreen(
     var openedSubtitles by remember { mutableStateOf(state.stream?.subtitles.orEmpty()) }
     var restoreSource by remember { mutableStateOf<RestoreSource?>(null) }
     val streamKey = state.stream?.sourceId
-    LaunchedEffect(streamKey, state.startPositionMs, state.episode, state.reopenRevision) {
+    LaunchedEffect(streamKey, state.startPositionMs, state.playbackKey, state.reopenRevision) {
         val stream = state.stream ?: return@LaunchedEffect
         // A fresh stream retires whatever the previous episode was counting down to.
         upNextSeconds = null
-        val newEpisode = state.episode != openedEpisode
+        val newEpisode = state.playbackKey != openedPlaybackKey
         val switchPlan = sourceSwitchPlan(newEpisode, openedSource, streamKey)
         val retrySameSource =
             !newEpisode &&
@@ -145,7 +159,7 @@ fun PlayerScreen(
                 state.reopenRevision != openedRevision
         val restoreTracks = switchPlan.restoreTracks || retrySameSource
         if (!restoreTracks) chrome.selectedText = null
-        openedEpisode = state.episode
+        openedPlaybackKey = state.playbackKey
         openedSource = streamKey
         openedRevision = state.reopenRevision
         openedSubtitles = stream.subtitles
@@ -170,7 +184,7 @@ fun PlayerScreen(
         controller.open(
             stream,
             state.startPositionMs,
-            state.mediaMetadata(animeTitle, direct?.caption),
+            state.mediaMetadata(state.title, state.caption),
             resetSpeed = newEpisode,
             restore = restore
         )
@@ -180,7 +194,7 @@ fun PlayerScreen(
     // The race publishes the stream first and lets subtitles arrive later. Re-open the same source
     // at the current position so DefaultMediaSourceFactory can attach the new tracks.
     LaunchedEffect(state.subtitleRevision) {
-        if (direct == null || state.subtitleRevision == 0) return@LaunchedEffect
+        if (!state.embedPlayback || state.subtitleRevision == 0) return@LaunchedEffect
         val stream = state.stream ?: return@LaunchedEffect
         if (stream.subtitles == openedSubtitles) return@LaunchedEffect
         openedSubtitles = stream.subtitles
@@ -197,12 +211,26 @@ fun PlayerScreen(
         controller.open(
             stream,
             controller.player.currentPosition,
-            state.mediaMetadata(animeTitle, direct.caption),
+            state.mediaMetadata(state.title, state.caption),
             resetSpeed = false,
             restore = restore
         )
         controller.player.playWhenReady = wasPlaying
         chrome.visible = true
+    }
+
+    // A late preferred source asks the screen to switch at the current position; the existing
+    // stream effect then restores tracks through the normal source-switch path.
+    LaunchedEffect(state.autoSelect) {
+        val index = state.autoSelect ?: return@LaunchedEffect
+        val position = controller.player.currentPosition.takeIf { it > 0L }
+        vm.autoSelect(index, position)
+    }
+
+    LaunchedEffect(state.sourceNotice) {
+        if (state.sourceNotice == null) return@LaunchedEffect
+        delay(SOURCE_NOTICE_MILLIS)
+        vm.clearSourceNotice()
     }
 
     // The rebuilt source may use a different track group id; show the selection that really applied.
@@ -231,14 +259,14 @@ fun PlayerScreen(
     // Progressive sources arrive through the player's view model and append options without
     // reopening playback; nothing extra to start once the screen is composed.
 
-    LaunchedEffect(state.episode) {
+    LaunchedEffect(state.playbackKey) {
         while (true) {
             controller.refreshPosition()
             delay(TICK_MILLIS)
         }
     }
 
-    LaunchedEffect(state.episode) {
+    LaunchedEffect(state.playbackKey) {
         while (true) {
             delay(PROGRESS_SAVE_MILLIS)
             if (controller.isPlaying) {
@@ -248,7 +276,7 @@ fun PlayerScreen(
     }
 
     // Auto-skip: jump past a marked window the first time the playhead lands in it.
-    LaunchedEffect(state.episode, state.skipTimes, autoSkipEnabled) {
+    LaunchedEffect(state.playbackKey, state.skipTimes, autoSkipEnabled) {
         if (!autoSkipEnabled || state.skipTimes.isEmpty()) return@LaunchedEffect
         snapshotFlow { controller.positionMs }
             .collect { positionMs ->
@@ -292,7 +320,11 @@ fun PlayerScreen(
             return@LaunchedEffect
         }
         upNextSeconds = null
-        vm.nextEpisode()?.let(vm::load)
+        vm.playNext(
+            context,
+            controller.player.currentPosition,
+            controller.player.duration.coerceAtLeast(0L)
+        )
     }
 
     LaunchedEffect(controller.textGroups, chrome.subtitleLanguage) {
@@ -373,7 +405,8 @@ fun PlayerScreen(
                 controllerError = controller.lastError,
                 hasStream = state.stream != null,
                 optionCount = state.options.size,
-                isDirect = direct != null
+                // Embed episodes can be re-resolved from the player, so retry is always offered.
+                isDirect = false
             )
 
         if (state.loading && failure == null) {
@@ -398,18 +431,41 @@ fun PlayerScreen(
                 PlayPauseButton(controller)
             }
 
+            val navigationReady = !state.isTvEmbed || !state.loading
             Box(Modifier.align(Alignment.TopCenter)) {
                 PlayerTopBar(
-                    title = animeTitle,
+                    title = state.title,
                     episode = state.episode,
                     provider = state.stream?.provider,
-                    caption = direct?.caption,
+                    caption = state.caption,
                     isFullscreen = isFullscreen,
                     onBack = onBack,
-                    onPreviousEpisode = vm.previousEpisode()?.let { episode ->
-                        { vm.load(episode) }
-                    },
-                    onNextEpisode = vm.nextEpisode()?.let { episode -> { vm.load(episode) } },
+                    onPreviousEpisode =
+                        if (navigationReady && vm.hasPreviousEpisode()) {
+                            {
+                                upNextSeconds = null
+                                vm.playPrevious(
+                                    context,
+                                    controller.player.currentPosition,
+                                    controller.player.duration.coerceAtLeast(0L)
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    onNextEpisode =
+                        if (navigationReady && vm.hasNextEpisode()) {
+                            {
+                                upNextSeconds = null
+                                vm.playNext(
+                                    context,
+                                    controller.player.currentPosition,
+                                    controller.player.duration.coerceAtLeast(0L)
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     onToggleFullscreen = { isFullscreen = !isFullscreen },
                     onOpenInfo = onOpenInfo
                 )
@@ -454,15 +510,35 @@ fun PlayerScreen(
 
         SpeedBoostOverlay(controller.isSpeedBoosted)
 
+        state.sourceNotice?.let { notice ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                Text(
+                    notice,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier
+                        .padding(bottom = 96.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.Black.copy(alpha = 0.75f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+
         val countdown = upNextSeconds
         if (countdown != null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 UpNextCard(
                     secondsLeft = countdown,
-                    nextEpisode = vm.nextEpisode(),
+                    nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
+                    nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
                     onPlayNow = {
                         upNextSeconds = null
-                        vm.nextEpisode()?.let(vm::load)
+                        vm.playNext(
+                            context,
+                            controller.player.currentPosition,
+                            controller.player.duration.coerceAtLeast(0L)
+                        )
                     },
                     onCancel = { upNextSeconds = null }
                 )
@@ -474,10 +550,16 @@ fun PlayerScreen(
                 error = failure,
                 onRetry = {
                     controller.clearError()
-                    if (direct == null) {
-                        vm.load(state.episode)
+                    if (state.embedPlayback) {
+                        if (state.stream != null) {
+                            vm.retryCurrent(
+                                controller.player.currentPosition.takeIf { it > 0L }
+                            )
+                        } else {
+                            vm.retryEmbedResolution(context)
+                        }
                     } else {
-                        vm.retryCurrent(controller.player.currentPosition.takeIf { it > 0L })
+                        vm.load(state.episode)
                     }
                 },
                 onChooseSource = {
@@ -555,6 +637,7 @@ private const val PROGRESS_SAVE_MILLIS = 5_000L
 private const val CHROME_TIMEOUT_MILLIS = 4_000L
 private const val HUD_TIMEOUT_MILLIS = 800L
 private const val UP_NEXT_TICK_MILLIS = 1_000L
+private const val SOURCE_NOTICE_MILLIS = 2_500L
 
 /** Big translucent play/pause in the middle, like every other video app. */
 @Composable

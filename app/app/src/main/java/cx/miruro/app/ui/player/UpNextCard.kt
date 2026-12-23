@@ -25,7 +25,9 @@ internal fun UpNextCard(
     secondsLeft: Int,
     nextEpisode: Int?,
     onPlayNow: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    /** Overrides "EP n" for TV episodes, e.g. "S2 E1". */
+    nextLabel: String? = null
 ) {
     Card(
         shape = RoundedCornerShape(20.dp),
@@ -41,9 +43,10 @@ internal fun UpNextCard(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
             )
-            if (nextEpisode != null) {
+            val targetLabel = nextLabel ?: nextEpisode?.let { "EP $it" }
+            if (targetLabel != null) {
                 Text(
-                    "EP $nextEpisode · starts on its own",
+                    "$targetLabel · starts on its own",
                     color = Color.White.copy(alpha = 0.7f),
                     style = MaterialTheme.typography.labelMedium
                 )
