@@ -47,6 +47,26 @@ internal fun orderCachedSources(checked: List<Pair<SourceStream, Boolean>>): Lis
     checked.filter { it.second }.map { it.first } +
         checked.filterNot { it.second }.map { it.first }
 
+/** Provider labels still resolving, in session order, without duplicates. */
+internal fun pendingSourceLabels(state: ResolutionState): List<String> =
+    state.pending.map { it.label }.distinct()
+
+/**
+ * Provider labels that finished with no source. A provider that later produced a source or is
+ * still pending is never shown as unavailable.
+ */
+internal fun unavailableSourceLabels(state: ResolutionState): List<String> {
+    val producedOrigins = state.sources.map { it.origin }.toSet()
+    return state.failed
+        .filterNot { provider ->
+            provider.url in producedOrigins || state.pending.any { it.url == provider.url }
+        }
+        .map { it.label }
+        .distinct()
+}
+
+internal fun unavailableSourceRowLabel(label: String): String = "$label · Unavailable"
+
 /**
  * Records a failed playback source by its canonical identity: the cached source moves to the end
  * and its mirror is demoted in the rank store. Returns null when the cache entry no longer has it.

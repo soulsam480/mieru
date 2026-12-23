@@ -56,6 +56,7 @@ import cx.miruro.app.data.embed.qualityDisplayLabel
 import cx.miruro.app.data.embed.qualityLabel
 import cx.miruro.app.data.embed.qualityTier
 import cx.miruro.app.data.embed.sourceSupportingText
+import cx.miruro.app.data.embed.unavailableSourceRowLabel
 import cx.miruro.app.data.subtitles.SubtitleLanguages
 
 internal enum class PlayerSheet {
@@ -201,6 +202,7 @@ internal fun PlayerSheets(
     style: SubtitleStyle,
     onStyleChange: (SubtitleStyle) -> Unit,
     pendingSources: List<String> = emptyList(),
+    unavailableSources: List<String> = emptyList(),
     currentStream: ResolvedStream? = null,
     onSelectQuality: (String) -> Unit = {}
 ) {
@@ -241,6 +243,16 @@ internal fun PlayerSheets(
                         label = label,
                         supporting = "Resolving sources…",
                         selected = false,
+                        enabled = false,
+                        onClick = {}
+                    )
+                }
+                unavailableSources.forEach { label ->
+                    SheetRow(
+                        label = unavailableSourceRowLabel(label),
+                        supporting = "No working source",
+                        selected = false,
+                        enabled = false,
                         onClick = {}
                     )
                 }
@@ -466,12 +478,13 @@ private fun SheetRow(
     label: String,
     selected: Boolean,
     supporting: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 24.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -480,10 +493,10 @@ private fun SheetRow(
                 label,
                 style = MaterialTheme.typography.bodyLarge,
                 color =
-                    if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
+                    when {
+                        selected -> MaterialTheme.colorScheme.primary
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.onSurface
                     }
             )
             if (!supporting.isNullOrBlank()) {

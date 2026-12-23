@@ -14,6 +14,8 @@ import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.embed.appendEmbedOptions
 import cx.miruro.app.data.embed.initialEmbedOptions
+import cx.miruro.app.data.embed.pendingSourceLabels
+import cx.miruro.app.data.embed.unavailableSourceLabels
 import cx.miruro.app.data.parseSkipTimes
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +31,8 @@ data class PlayerUiState(
     val options: List<StreamOption> = emptyList(),
     /** Provider labels still resolving; shown as pending rows in the Sources sheet. */
     val pendingSources: List<String> = emptyList(),
+    /** Provider labels that finished with no healthy source; shown as disabled rows. */
+    val unavailableSources: List<String> = emptyList(),
     val selected: Int = 0,
     val startPositionMs: Long = 0L,
     val artworkUrl: String? = null,
@@ -57,7 +61,9 @@ class PlayerViewModel(
                     episode = request.episode,
                     options = initialEmbedOptions(request),
                     pendingSources =
-                        request.session?.state?.value?.pending?.map { it.label }.orEmpty(),
+                        request.session?.state?.value?.let(::pendingSourceLabels).orEmpty(),
+                    unavailableSources =
+                        request.session?.state?.value?.let(::unavailableSourceLabels).orEmpty(),
                     startPositionMs = request.startMs,
                     loading = false
                 )
@@ -108,7 +114,8 @@ class PlayerViewModel(
                             current.copy(
                                 options =
                                     appendEmbedOptions(current.options, snapshot.sources, tracks),
-                                pendingSources = snapshot.pending.map { it.label }
+                                pendingSources = pendingSourceLabels(snapshot),
+                                unavailableSources = unavailableSourceLabels(snapshot)
                             )
                         }
                     }
@@ -132,6 +139,7 @@ class PlayerViewModel(
                 error = null,
                 options = emptyList(),
                 pendingSources = emptyList(),
+                unavailableSources = emptyList(),
                 selected = 0
             )
         }

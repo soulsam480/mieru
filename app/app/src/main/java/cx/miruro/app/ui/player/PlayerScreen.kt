@@ -412,7 +412,10 @@ fun PlayerScreen(
                 PlayerBottomBar(
                     controller = controller,
                     chrome = chrome,
-                    hasSources = state.options.size > 1 || state.pendingSources.isNotEmpty(),
+                    hasSources =
+                        state.options.size > 1 ||
+                            state.pendingSources.isNotEmpty() ||
+                            state.unavailableSources.isNotEmpty(),
                     onOpenSheet = { chrome.openSheet = it }
                 )
             }
@@ -466,6 +469,7 @@ fun PlayerScreen(
         options = state.options,
         selectedSource = state.selected,
         pendingSources = state.pendingSources,
+        unavailableSources = state.unavailableSources,
         currentStream = state.stream,
         onSelectSource = { index ->
             // Keep the position when swapping provider/server mid-episode.
