@@ -9,6 +9,7 @@ import cx.miruro.app.data.embed.MirrorRankStore
 import cx.miruro.app.data.embed.MirrorResolver
 import cx.miruro.app.data.embed.MirrorSource
 import cx.miruro.app.data.embed.MirrorSourceResolver
+import cx.miruro.app.data.embed.PROVIDER_SESSION_TIMEOUT_MS
 import cx.miruro.app.data.embed.ResolutionSession
 import cx.miruro.app.data.embed.ResolvedEmbed
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
@@ -70,7 +71,7 @@ class ShowDetailViewModel(
     private val raceTimeoutMs: Long = RACE_TIMEOUT_MS,
     private val staggerMs: Long = STAGGER_MS,
     private val maxConcurrent: Int = MAX_CONCURRENT,
-    private val providerTimeoutMs: Long = PROVIDER_TIMEOUT_MS
+    private val providerTimeoutMs: Long = PROVIDER_SESSION_TIMEOUT_MS
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(ShowDetailUiState())
@@ -493,7 +494,6 @@ class ShowDetailViewModel(
         const val STAGGER_MS = 200L
         const val RACE_TIMEOUT_MS = 30_000L
         const val MAX_CONCURRENT = 4
-        const val PROVIDER_TIMEOUT_MS = 90_000L
     }
 }
 

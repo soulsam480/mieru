@@ -1,6 +1,7 @@
 package cx.miruro.app
 
 import cx.miruro.app.data.embed.EmbedHostProfiles
+import cx.miruro.app.data.embed.PROVIDER_SESSION_TIMEOUT_MS
 import cx.miruro.app.data.embed.extractPlaylistHeaders
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +11,10 @@ import org.junit.Test
 
 /** Host wait budgets, queue sizing and captured playlist request-header policy. */
 class EmbedHostPolicyTest {
+
+    private companion object {
+        const val INSPECTION_RESERVE_MS = 15_000L
+    }
 
     private val viduki4 = "https://www.viduki.net/4/movie/155?color=0278fd"
     private val viduki1 = "https://www.viduki.net/1/movie/155?color=0278fd"
@@ -50,14 +55,20 @@ class EmbedHostPolicyTest {
 
         assertTrue("viduki /1 budget too short", main.timeoutMs > 3_000L)
         assertTrue("viduki /1 must outlast the 15s cap", main.timeoutMs > 15_000L)
-        assertTrue("viduki /2 must outlast the 15s cap", multilang.timeoutMs > 15_000L)
+        assertTrue("viduki /2 must cover a slow PoW chain", multilang.timeoutMs >= 35_000L)
+        assertEquals("viduki /2 should match /1", main.timeoutMs, multilang.timeoutMs)
         assertTrue("vidlink page load needs room", link.timeoutMs >= 25_000L)
         assertTrue("vidfast autoplay needs room", fast.timeoutMs >= 20_000L)
-        assertTrue("premium select detection must wait", premium.selectDetectWaitMs >= 10_000L)
-        assertTrue("premium select options must wait", premium.selectOptionsWaitMs >= 10_000L)
+        assertTrue("premium select detection must wait", premium.selectDetectWaitMs >= 30_000L)
+        assertTrue("premium select options must wait", premium.selectOptionsWaitMs >= 30_000L)
         assertTrue("premium option wait too short", premium.optionWaitMs >= 2_000L)
-        assertTrue("premium budget too short", premium.timeoutMs >= 40_000L)
+        assertTrue("premium budget too short", premium.timeoutMs >= 70_000L)
         assertTrue(premium.maxServerOptions >= 10)
+        assertTrue(
+            "premium timeout must cover option waiting plus full enumeration",
+            premium.selectOptionsWaitMs + premium.maxServerOptions * premium.optionWaitMs <=
+                premium.timeoutMs
+        )
     }
 
     @Test
@@ -68,7 +79,7 @@ class EmbedHostPolicyTest {
 
         val permits = EmbedHostProfiles.WEB_VIEW_PERMITS
         assertTrue("three WebViews must be allowed at once", permits >= 3)
-        val timeouts =
+        val webTimeouts =
             listOf(
                 EmbedHostProfiles.premiumEmbeds.timeoutMs,
                 EmbedHostProfiles.vidukiMain.timeoutMs,
@@ -77,14 +88,25 @@ class EmbedHostPolicyTest {
                 EmbedHostProfiles.vidfast.timeoutMs
             )
                 .sortedDescending()
-        val worstBound =
-            timeouts.sum().toDouble() / permits +
-                (permits - 1) * timeouts.first().toDouble() / permits
+        val webBound = listScheduleBound(webTimeouts, permits)
         assertTrue(
-            "five WebView providers could exceed the 90s provider budget: ${worstBound}ms",
-            worstBound < 90_000.0
+            "five WebView providers could exceed the session provider budget: ${webBound}ms",
+            webBound + INSPECTION_RESERVE_MS < PROVIDER_SESSION_TIMEOUT_MS
+        )
+
+        // Direct providers that fail fall back to the same WebView pool with the default profile.
+        val allTimeouts = webTimeouts + List(3) { EmbedHostProfiles.default.timeoutMs }
+        val allBound = listScheduleBound(allTimeouts.sortedDescending(), permits)
+        assertTrue(
+            "direct fallbacks could push a queued provider past the session timeout: ${allBound}ms",
+            allBound + INSPECTION_RESERVE_MS < PROVIDER_SESSION_TIMEOUT_MS
         )
     }
+
+    /** Classic list-scheduling bound: sum/m + (1 - 1/m) * max. */
+    private fun listScheduleBound(timeouts: List<Long>, permits: Int): Double =
+        timeouts.sum().toDouble() / permits +
+            (permits - 1) * timeouts.first().toDouble() / permits
 
     @Test
     fun captured_playlist_headers_keep_cdn_headers_and_drop_volatile_browser_ones() {

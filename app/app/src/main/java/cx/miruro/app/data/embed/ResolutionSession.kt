@@ -17,6 +17,12 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * Session-level cap on one provider. It must exceed the worst-case WebView permit queue plus the
+ * slowest host profile and its health inspection; see EmbedHostPolicyTest for the bound.
+ */
+internal const val PROVIDER_SESSION_TIMEOUT_MS = 180_000L
+
 /** One snapshot of a progressive source-resolution session. */
 data class ResolutionState(
     val sources: List<SourceStream> = emptyList(),
@@ -46,7 +52,7 @@ class ResolutionSession(
     private val createEntry: Boolean = true,
     private val maxConcurrent: Int = DEFAULT_MAX_CONCURRENT,
     private val staggerMs: Long = DEFAULT_STAGGER_MS,
-    private val providerTimeoutMs: Long = DEFAULT_PROVIDER_TIMEOUT_MS,
+    private val providerTimeoutMs: Long = PROVIDER_SESSION_TIMEOUT_MS,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 ) {
     private val stateLock = Any()
@@ -165,6 +171,5 @@ class ResolutionSession(
     private companion object {
         const val DEFAULT_MAX_CONCURRENT = 4
         const val DEFAULT_STAGGER_MS = 200L
-        const val DEFAULT_PROVIDER_TIMEOUT_MS = 90_000L
     }
 }

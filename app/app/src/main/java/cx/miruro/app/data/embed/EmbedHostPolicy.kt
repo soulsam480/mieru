@@ -30,11 +30,14 @@ internal data class EmbedHostProfile(
 /**
  * Pure host matching and wait budgets for the hidden WebView resolver. Timeouts were sized from
  * measured page behavior: vidlink needs ~12s to load its Next.js player and WASM token generator,
- * viduki `/1` and `/2` run an Altcha PoW chain before their API call, and viduki `/4` fills its
- * server select population roughly 8-10s after load.
+ * viduki `/1` and `/2` run an Altcha PoW chain before their API call, and viduki `/4` runs the
+ * same chain before filling its server select, which can take longer than 15s.
  */
 internal object EmbedHostProfiles {
-    /** Enough pages in flight to fit all five WebView providers in two queues under the 90s cap. */
+    /**
+     * Enough pages in flight to fit all three viduki providers concurrently while keeping the
+     * worst-case queue inside the session provider timeout.
+     */
     const val WEB_VIEW_PERMITS = 3
 
     val default =
@@ -52,15 +55,15 @@ internal object EmbedHostProfiles {
     val multiLanguage =
         EmbedHostProfile(
             name = "viduki-multilang",
-            timeoutMs = 25_000L
+            timeoutMs = 35_000L
         )
 
     val premiumEmbeds =
         EmbedHostProfile(
             name = "viduki-premium",
-            timeoutMs = 45_000L,
-            selectDetectWaitMs = 15_000L,
-            selectOptionsWaitMs = 15_000L,
+            timeoutMs = 75_000L,
+            selectDetectWaitMs = 35_000L,
+            selectOptionsWaitMs = 35_000L,
             optionWaitMs = 2_500L
         )
 

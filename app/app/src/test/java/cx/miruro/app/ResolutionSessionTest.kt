@@ -1,6 +1,8 @@
 package cx.miruro.app
 
+import cx.miruro.app.data.embed.EmbedHostProfiles
 import cx.miruro.app.data.embed.MirrorSource
+import cx.miruro.app.data.embed.PROVIDER_SESSION_TIMEOUT_MS
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolutionSession
 import cx.miruro.app.data.embed.ResolvedEmbed
@@ -352,6 +354,29 @@ class ResolutionSessionTest {
         assertTrue(
             "the failed mirror was left in untried: ${hit.untried.map { it.label }}",
             hit.untried.none { it.label == "dead" }
+        )
+    }
+
+    @Test
+    fun default_provider_timeout_covers_the_queued_webview_budget() {
+        val permits = EmbedHostProfiles.WEB_VIEW_PERMITS
+        val timeouts =
+            (
+                listOf(
+                    EmbedHostProfiles.premiumEmbeds.timeoutMs,
+                    EmbedHostProfiles.vidukiMain.timeoutMs,
+                    EmbedHostProfiles.multiLanguage.timeoutMs,
+                    EmbedHostProfiles.vidlink.timeoutMs,
+                    EmbedHostProfiles.vidfast.timeoutMs
+                ) + List(3) { EmbedHostProfiles.default.timeoutMs }
+                )
+                .sortedDescending()
+        val worstBound =
+            timeouts.sum().toDouble() / permits +
+                (permits - 1) * timeouts.first().toDouble() / permits
+        assertTrue(
+            "session timeout ${PROVIDER_SESSION_TIMEOUT_MS}ms must outlast queue bound ${worstBound}ms",
+            worstBound + 15_000.0 < PROVIDER_SESSION_TIMEOUT_MS
         )
     }
 }
