@@ -14,6 +14,9 @@ import cx.miruro.app.data.embed.vidzeeLanguagesUrl
 import cx.miruro.app.data.embed.vidzeeServers
 import cx.miruro.app.data.embed.vidzeeStreamUrl
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl
 import org.junit.Assert.assertEquals
@@ -254,6 +257,8 @@ class VidzeeProtocolTest {
                     }
                 },
                 languageTimeoutMs = 1_000L,
+                languageRetryDelayMs = 0L,
+                serverRetryDelayMs = 0L,
                 serverConcurrency = 2
             )
 
@@ -300,7 +305,9 @@ class VidzeeProtocolTest {
                         else -> ProviderResponse(404, """{"error":"No stream"}""")
                     }
                 },
-                languageTimeoutMs = 1_000L
+                languageTimeoutMs = 1_000L,
+                languageRetryDelayMs = 0L,
+                serverRetryDelayMs = 0L
             )
 
         assertEquals(listOf("Main 6 · Peak"), result.map { it.provider })
@@ -334,7 +341,9 @@ class VidzeeProtocolTest {
                             else -> ProviderResponse(404, """{"error":"No stream"}""")
                         }
                     },
-                    languageTimeoutMs = 1_000L
+                    languageTimeoutMs = 1_000L,
+                    languageRetryDelayMs = 0L,
+                    serverRetryDelayMs = 0L
                 )
             assertEquals(listOf("Main 6 · Peak"), withLanguagesFailure.map { it.provider })
             assertTrue(requests.none { it.queryParameter("s")?.startsWith("v4:") == true })
@@ -350,10 +359,334 @@ class VidzeeProtocolTest {
                             ProviderResponse(404, "")
                         }
                     },
-                    languageTimeoutMs = 1_000L
+                    languageTimeoutMs = 1_000L,
+                    languageRetryDelayMs = 0L,
+                    serverRetryDelayMs = 0L
                 )
             assertTrue(allMiss.isEmpty())
         }
+
+    @Test
+    fun server_5xx_is_retried_once_and_then_succeeds() = runBlocking {
+        val counts = ConcurrentHashMap<String, AtomicInteger>()
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val requests = Collections.synchronizedList(mutableListOf<HttpUrl>())
+        val dcloudResponse =
+            """{"language":"Auto","url":"https://cdn.example/dcloud.m3u8","headers":{}}"""
+
+        val result =
+            resolveVidzee(
+                embedUrl = "https://player.vidzee.wtf/embed/movie/155",
+                label = "Main 6",
+                fetch = { url ->
+                    requests += url
+                    val server = url.queryParameter("s")
+                    when {
+                        url.encodedPath.startsWith("/streams/languages/") ->
+                            ProviderResponse(200, """{"languages":[]}""")
+
+                        server == "dcloud" -> {
+                            val attempt = counts.getOrPut("dcloud") {
+                                AtomicInteger(0)
+                            }.incrementAndGet()
+                            if (attempt == 1) {
+                                ProviderResponse(520, "error code: 520")
+                            } else {
+                                ProviderResponse(200, dcloudResponse)
+                            }
+                        }
+
+                        server != null -> {
+                            counts.getOrPut(server) { AtomicInteger(0) }.incrementAndGet()
+                            ProviderResponse(404, """{"error":"No stream"}""")
+                        }
+
+                        else -> ProviderResponse(404, """{"error":"No stream"}""")
+                    }
+                },
+                languageTimeoutMs = 1_000L,
+                languageRetryDelayMs = 0L,
+                serverRetryDelayMs = 0L,
+                onLog = { logs += it }
+            )
+
+        assertEquals(listOf("Main 6 · Dcloud"), result.map { it.provider })
+        assertEquals("dcloud", result.single().server)
+        assertEquals(2, counts["dcloud"]?.get())
+        assertEquals(1, counts["peak"]?.get())
+        assertTrue(requests.all { it.queryParameter("e") == null })
+        assertTrue(logs.any { it.contains("server=dcloud outcome=found status=200 attempts=2") })
+        assertTrue(logs.any { it.contains("servers=5 found=1 skipped=4") })
+    }
+
+    @Test
+    fun persistent_5xx_is_retried_once_and_skipped_without_crashing() = runBlocking {
+        val peakAttempts = AtomicInteger(0)
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+
+        val result =
+            resolveVidzee(
+                embedUrl = "https://player.vidzee.wtf/embed/movie/155",
+                label = "Main 6",
+                fetch = { url ->
+                    val server = url.queryParameter("s")
+                    when {
+                        url.encodedPath.startsWith("/streams/languages/") ->
+                            ProviderResponse(200, """{"languages":[]}""")
+
+                        server == "peak" -> {
+                            peakAttempts.incrementAndGet()
+                            ProviderResponse(520, "error code: 520")
+                        }
+
+                        else -> ProviderResponse(404, """{"error":"No stream"}""")
+                    }
+                },
+                languageTimeoutMs = 1_000L,
+                languageRetryDelayMs = 0L,
+                serverRetryDelayMs = 0L,
+                onLog = { logs += it }
+            )
+
+        assertTrue(result.isEmpty())
+        assertEquals(2, peakAttempts.get())
+        assertTrue(
+            logs.any {
+                it.contains(
+                    "server=peak outcome=skipped status=520 attempts=2 reason=http-520"
+                )
+            }
+        )
+        assertTrue(
+            logs.any {
+                it.contains("servers=5 found=0 skipped=5") && it.contains("http-520=1")
+            }
+        )
+    }
+
+    @Test
+    fun not_found_and_encrypted_payload_are_not_retried() = runBlocking {
+        val counts = ConcurrentHashMap<String, AtomicInteger>()
+        val requests = Collections.synchronizedList(mutableListOf<HttpUrl>())
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+
+        val result =
+            resolveVidzee(
+                embedUrl = "https://player.vidzee.wtf/embed/movie/155",
+                label = "Main 6",
+                fetch = { url ->
+                    requests += url
+                    val server = url.queryParameter("s")
+                    when {
+                        url.encodedPath.startsWith("/streams/languages/") ->
+                            ProviderResponse(200, """{"languages":[]}""")
+
+                        server != null -> {
+                            counts.getOrPut(server) { AtomicInteger(0) }.incrementAndGet()
+                            when (server) {
+                                "v6:English" ->
+                                    ProviderResponse(200, """{"c":"JHd/O54eLA5vxsCt"}""")
+
+                                else -> ProviderResponse(404, """{"error":"No stream"}""")
+                            }
+                        }
+
+                        else -> ProviderResponse(404, """{"error":"No stream"}""")
+                    }
+                },
+                languageTimeoutMs = 1_000L,
+                languageRetryDelayMs = 0L,
+                serverRetryDelayMs = 0L,
+                onLog = { logs += it }
+            )
+
+        assertTrue(result.isEmpty())
+        assertEquals(1, counts["peak"]?.get())
+        assertEquals(1, counts["v6:English"]?.get())
+        assertEquals(1, counts["dcloud"]?.get())
+        assertTrue(requests.all { it.queryParameter("e") == null })
+        assertTrue(
+            logs.any {
+                it.contains("server=peak outcome=skipped status=404 attempts=1 reason=http-404")
+            }
+        )
+        assertTrue(
+            logs.any {
+                it.contains(
+                    "server=v6:English outcome=skipped status=200 attempts=1 reason=encrypted"
+                )
+            }
+        )
+    }
+
+    @Test
+    fun language_lookup_5xx_is_retried_once_and_adds_acme_children() = runBlocking {
+        val languageAttempts = AtomicInteger(0)
+        val requests = Collections.synchronizedList(mutableListOf<HttpUrl>())
+        val acmeResponse =
+            """{"language":"Hindi","url":"https://cdn.example/acme.m3u8","headers":{"Referer":"https://quske451vub.com/"}}"""
+
+        val result =
+            resolveVidzee(
+                embedUrl = "https://player.vidzee.wtf/embed/movie/155",
+                label = "Main 6",
+                fetch = { url ->
+                    requests += url
+                    when {
+                        url.encodedPath == "/streams/languages/movie/155" -> {
+                            val attempt = languageAttempts.incrementAndGet()
+                            if (attempt == 1) {
+                                ProviderResponse(503, "busy")
+                            } else {
+                                ProviderResponse(200, """{"languages":["Hindi"]}""")
+                            }
+                        }
+
+                        url.queryParameter("s") == "peak" -> ProviderResponse(200, peakResponse)
+
+                        url.queryParameter("s") == "v4:Hindi" ->
+                            ProviderResponse(200, acmeResponse)
+
+                        else -> ProviderResponse(404, """{"error":"No stream"}""")
+                    }
+                },
+                languageTimeoutMs = 1_000L,
+                languageRetryDelayMs = 0L,
+                serverRetryDelayMs = 0L
+            )
+
+        assertEquals(
+            listOf("Main 6 · Peak", "Main 6 · Acme · Hindi"),
+            result.map { it.provider }
+        )
+        assertEquals("v4:Hindi", result.last().server)
+        assertEquals(2, languageAttempts.get())
+        assertEquals(
+            2,
+            requests.count { it.encodedPath == "/streams/languages/movie/155" }
+        )
+        assertTrue(requests.all { it.queryParameter("e") == null })
+    }
+
+    @Test
+    fun slow_language_lookup_times_out_without_blocking_fixed_servers() = runBlocking {
+        val languageRequests = AtomicInteger(0)
+        val acmeRequests = AtomicInteger(0)
+
+        val result =
+            resolveVidzee(
+                embedUrl = "https://player.vidzee.wtf/embed/movie/155",
+                label = "Main 6",
+                fetch = { url ->
+                    when {
+                        url.encodedPath == "/streams/languages/movie/155" -> {
+                            languageRequests.incrementAndGet()
+                            delay(300L)
+                            ProviderResponse(200, """{"languages":["Hindi"]}""")
+                        }
+
+                        url.queryParameter("s")?.startsWith("v4:") == true -> {
+                            acmeRequests.incrementAndGet()
+                            ProviderResponse(404, """{"error":"No stream"}""")
+                        }
+
+                        url.queryParameter("s") == "peak" -> ProviderResponse(200, peakResponse)
+
+                        else -> ProviderResponse(404, """{"error":"No stream"}""")
+                    }
+                },
+                languageTimeoutMs = 80L,
+                languageRetryDelayMs = 0L,
+                serverRetryDelayMs = 0L
+            )
+
+        assertEquals(listOf("Main 6 · Peak"), result.map { it.provider })
+        assertEquals("timeout must not retry the language call", 1, languageRequests.get())
+        assertEquals(0, acmeRequests.get())
+    }
+
+    @Test
+    fun full_server_enumeration_attempts_all_servers_and_isolates_failures() = runBlocking {
+        val counts = ConcurrentHashMap<String, AtomicInteger>()
+        val logs = Collections.synchronizedList(mutableListOf<String>())
+        val requests = Collections.synchronizedList(mutableListOf<HttpUrl>())
+        val simple = { language: String, url: String ->
+            """{"language":"$language","url":"$url","headers":{}}"""
+        }
+
+        val result =
+            resolveVidzee(
+                embedUrl = "https://player.vidzee.wtf/embed/movie/155",
+                label = "Main 6",
+                fetch = { url ->
+                    requests += url
+                    val server = url.queryParameter("s")
+                    when {
+                        url.encodedPath == "/streams/languages/movie/155" ->
+                            ProviderResponse(200, """{"languages":["Hindi","English"]}""")
+
+                        server != null -> {
+                            counts.getOrPut(server) { AtomicInteger(0) }.incrementAndGet()
+                            when (server) {
+                                "peak" -> throw RuntimeException("boom")
+
+                                "dcloud" ->
+                                    ProviderResponse(
+                                        200,
+                                        simple("Auto", "https://cdn.example/dcloud.m3u8")
+                                    )
+
+                                "v4:Hindi" ->
+                                    ProviderResponse(
+                                        200,
+                                        simple("Hindi", "https://cdn.example/v4hi.m3u8")
+                                    )
+
+                                "v6:Hindi" ->
+                                    ProviderResponse(
+                                        200,
+                                        simple("Hindi", "https://cdn.example/v6hi.m3u8")
+                                    )
+
+                                "v4:English" -> ProviderResponse(520, "error code: 520")
+
+                                else -> ProviderResponse(404, """{"error":"No stream"}""")
+                            }
+                        }
+
+                        else -> ProviderResponse(404, """{"error":"No stream"}""")
+                    }
+                },
+                languageTimeoutMs = 1_000L,
+                languageRetryDelayMs = 0L,
+                serverRetryDelayMs = 0L,
+                serverConcurrency = 2,
+                onLog = { logs += it }
+            )
+
+        assertEquals(
+            listOf("Main 6 · Dcloud", "Main 6 · Acme · Hindi", "Main 6 · Hindi"),
+            result.map { it.provider }
+        )
+        assertEquals(
+            setOf("peak", "dcloud", "v4:Hindi", "v4:English", "tik", "v6:Hindi", "v6:English"),
+            counts.keys
+        )
+        assertEquals(2, counts["peak"]?.get())
+        assertEquals(2, counts["v4:English"]?.get())
+        assertEquals(1, counts["dcloud"]?.get())
+        assertEquals(1, counts["v4:Hindi"]?.get())
+        assertEquals("https://player.vidzee.wtf/", result.first().headers["Referer"])
+        assertTrue(requests.all { it.queryParameter("e") == null })
+        assertTrue(
+            logs.any {
+                it.contains("servers=7 found=3 skipped=4") &&
+                    it.contains("http-404=2") &&
+                    it.contains("http-520=1") &&
+                    it.contains("network-error=1")
+            }
+        )
+    }
 
     private fun headerValue(headers: Map<String, String>, name: String): String? =
         headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value

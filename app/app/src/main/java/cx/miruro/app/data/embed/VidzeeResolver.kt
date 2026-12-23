@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -38,6 +39,16 @@ internal data class VidzeeStreamData(
     val language: String,
     val headers: Map<String, String>
 )
+
+internal data class VidzeeServerOutcome(
+    val server: VidzeeServer,
+    val data: VidzeeStreamData?,
+    val status: Int?,
+    val attempts: Int,
+    val reason: String
+) {
+    val found: Boolean get() = data != null
+}
 
 @Serializable
 internal data class VidzeeStreamDto(
@@ -198,26 +209,37 @@ internal suspend fun resolveVidzee(
     label: String,
     fetch: suspend (HttpUrl) -> ProviderResponse?,
     languageTimeoutMs: Long = VIDZEE_LANGUAGE_TIMEOUT_MS,
-    serverConcurrency: Int = VIDZEE_SERVER_CONCURRENCY
+    languageRetryDelayMs: Long = VIDZEE_LANGUAGE_RETRY_DELAY_MS,
+    serverRetryDelayMs: Long = VIDZEE_SERVER_RETRY_DELAY_MS,
+    serverConcurrency: Int = VIDZEE_SERVER_CONCURRENCY,
+    onLog: (String) -> Unit = {}
 ): List<ResolvedEmbed> = coroutineScope {
     val route = parseVidzeeRoute(embedUrl) ?: return@coroutineScope emptyList()
     val permits = Semaphore(serverConcurrency)
     val languagesDeferred = async {
-        val response =
-            withTimeoutOrNull(languageTimeoutMs) {
-                fetchVidzeeSafely(fetch, vidzeeLanguagesUrl(route))
-            }
-        if (response != null && response.status in 200..299) {
-            parseVidzeeLanguages(response.body)
-        } else {
-            emptyList()
-        }
+        fetchVidzeeLanguages(route, fetch, languageTimeoutMs, languageRetryDelayMs)
     }
-    val fixedResults = fetchVidzeeServers(vidzeeServers(emptyList()), route, fetch, permits)
+    val fixedOutcomes =
+        fetchVidzeeServers(
+            vidzeeServers(emptyList()),
+            route,
+            fetch,
+            permits,
+            serverRetryDelayMs
+        )
+    fixedOutcomes.forEach { outcome -> onLog(serverOutcomeLog(outcome)) }
     val languages = languagesDeferred.await()
+    onLog("languages count=${languages.size}")
     val acmeServers = vidzeeServers(languages).filter { it.id.startsWith("v4:") }
-    val acmeResults = fetchVidzeeServers(acmeServers, route, fetch, permits)
-    val results = fixedResults + acmeResults
+    val acmeOutcomes =
+        fetchVidzeeServers(acmeServers, route, fetch, permits, serverRetryDelayMs)
+    acmeOutcomes.forEach { outcome -> onLog(serverOutcomeLog(outcome)) }
+    val allOutcomes = fixedOutcomes + acmeOutcomes
+    if (allOutcomes.isNotEmpty()) onLog(serverSummaryLog(allOutcomes))
+    val results =
+        allOutcomes
+            .mapNotNull { outcome -> outcome.data?.let { outcome.server.id to it } }
+            .toMap()
     vidzeeServers(languages).mapNotNull { server ->
         val data = results[server.id] ?: return@mapNotNull null
         vidzeeEmbed(server, data, label)
@@ -241,7 +263,12 @@ internal object VidzeeResolver {
     suspend fun resolve(embedUrl: String, label: String): List<ResolvedEmbed> =
         withContext(Dispatchers.IO) {
             val streams =
-                resolveVidzee(embedUrl, label, { url -> fetchProvider(client, url) })
+                resolveVidzee(
+                    embedUrl = embedUrl,
+                    label = label,
+                    fetch = { url -> fetchProvider(client, url) },
+                    onLog = { message -> log(message) }
+                )
             log("host=${hostOf(embedUrl)} sources=${streams.size}")
             streams
         }
@@ -259,31 +286,125 @@ internal object VidzeeResolver {
     private const val CALL_SECONDS = 12L
 }
 
+private suspend fun fetchVidzeeLanguages(
+    route: VidzeeRoute,
+    fetch: suspend (HttpUrl) -> ProviderResponse?,
+    timeoutMs: Long,
+    retryDelayMs: Long
+): List<String> = withTimeoutOrNull(timeoutMs) {
+    val url = vidzeeLanguagesUrl(route)
+    val first = fetchVidzeeSafely(fetch, url)
+    if (first == null) {
+        if (retryDelayMs > 0) delay(retryDelayMs)
+        val retry = fetchVidzeeSafely(fetch, url)
+        return@withTimeoutOrNull if (retry != null && retry.status in 200..299) {
+            parseVidzeeLanguages(retry.body)
+        } else {
+            emptyList()
+        }
+    }
+    if (first.status in 200..299) {
+        return@withTimeoutOrNull parseVidzeeLanguages(first.body)
+    }
+    if (first.status !in RETRYABLE_STATUS_RANGE) return@withTimeoutOrNull emptyList()
+    if (retryDelayMs > 0) delay(retryDelayMs)
+    val retry = fetchVidzeeSafely(fetch, url)
+    if (retry != null && retry.status in 200..299) {
+        parseVidzeeLanguages(retry.body)
+    } else {
+        emptyList()
+    }
+} ?: emptyList()
+
 private suspend fun fetchVidzeeServers(
     servers: List<VidzeeServer>,
     route: VidzeeRoute,
     fetch: suspend (HttpUrl) -> ProviderResponse?,
-    permits: Semaphore
-): Map<String, VidzeeStreamData> = coroutineScope {
-    if (servers.isEmpty()) return@coroutineScope emptyMap()
+    permits: Semaphore,
+    retryDelayMs: Long
+): List<VidzeeServerOutcome> = coroutineScope {
+    if (servers.isEmpty()) return@coroutineScope emptyList()
     servers
         .map { server ->
-            async {
-                permits.withPermit {
-                    val response = fetchVidzeeSafely(fetch, vidzeeStreamUrl(route, server.id))
-                    val data =
-                        if (response != null && response.status in 200..299) {
-                            parseVidzeeStream(response.body)
-                        } else {
-                            null
-                        }
-                    server.id to data
-                }
-            }
+            async { permits.withPermit { fetchVidzeeServer(server, route, fetch, retryDelayMs) } }
         }
         .awaitAll()
-        .mapNotNull { (id, data) -> data?.let { id to it } }
-        .toMap()
+}
+
+private suspend fun fetchVidzeeServer(
+    server: VidzeeServer,
+    route: VidzeeRoute,
+    fetch: suspend (HttpUrl) -> ProviderResponse?,
+    retryDelayMs: Long
+): VidzeeServerOutcome {
+    var attempts = 0
+    var lastStatus: Int? = null
+    var lastReason = "network-error"
+    while (attempts < MAX_SERVER_ATTEMPTS) {
+        attempts += 1
+        val response = fetchVidzeeSafely(fetch, vidzeeStreamUrl(route, server.id))
+        if (response == null) {
+            lastStatus = null
+            lastReason = "network-error"
+        } else {
+            lastStatus = response.status
+            if (response.status in 200..299) {
+                val data = parseVidzeeStream(response.body)
+                if (data != null) {
+                    return VidzeeServerOutcome(server, data, response.status, attempts, "found")
+                }
+                return VidzeeServerOutcome(
+                    server,
+                    null,
+                    response.status,
+                    attempts,
+                    classifyStreamFailure(response.body)
+                )
+            }
+            if (response.status !in RETRYABLE_STATUS_RANGE) {
+                return VidzeeServerOutcome(
+                    server,
+                    null,
+                    response.status,
+                    attempts,
+                    "http-${response.status}"
+                )
+            }
+            lastReason = "http-${response.status}"
+        }
+        if (attempts < MAX_SERVER_ATTEMPTS && retryDelayMs > 0) delay(retryDelayMs)
+    }
+    return VidzeeServerOutcome(server, null, lastStatus, attempts, lastReason)
+}
+
+private fun classifyStreamFailure(body: String): String {
+    val trimmed = body.trim()
+    return when {
+        trimmed.isEmpty() -> "empty"
+        trimmed.contains("\"c\"") && !trimmed.contains("\"url\"") -> "encrypted"
+        trimmed.contains("\"error\"") -> "error-json"
+        else -> "parse-failed"
+    }
+}
+
+private fun serverOutcomeLog(outcome: VidzeeServerOutcome): String {
+    val outcomeKind = if (outcome.found) "found" else "skipped"
+    val reason = if (outcome.found) "" else " reason=${outcome.reason}"
+    return "server=${outcome.server.id} outcome=$outcomeKind " +
+        "status=${outcome.status ?: "-"} attempts=${outcome.attempts}$reason"
+}
+
+private fun serverSummaryLog(outcomes: List<VidzeeServerOutcome>): String {
+    val reasons =
+        outcomes
+            .groupingBy { it.reason }
+            .eachCount()
+            .toSortedMap()
+            .entries
+            .joinToString(",") { "${it.key}=${it.value}" }
+    val found = outcomes.count { it.found }
+    return "servers=${outcomes.size} found=$found skipped=${outcomes.size - found} " +
+        "reasons=$reasons"
 }
 
 private suspend fun fetchVidzeeSafely(
@@ -297,5 +418,9 @@ private suspend fun fetchVidzeeSafely(
     null
 }
 
-private const val VIDZEE_LANGUAGE_TIMEOUT_MS = 3_000L
+private const val VIDZEE_LANGUAGE_TIMEOUT_MS = 8_000L
+private const val VIDZEE_LANGUAGE_RETRY_DELAY_MS = 150L
+private const val VIDZEE_SERVER_RETRY_DELAY_MS = 250L
 private const val VIDZEE_SERVER_CONCURRENCY = 4
+private const val MAX_SERVER_ATTEMPTS = 2
+private val RETRYABLE_STATUS_RANGE = 500..599
