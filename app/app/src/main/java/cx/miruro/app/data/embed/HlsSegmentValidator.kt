@@ -164,26 +164,64 @@ private fun validatePayload(bytes: ByteArray, fmp4: Boolean): HlsSegmentCheck {
     if (looksLikeErrorText(bytes)) {
         return HlsSegmentCheck(false, "error-body", bytes = bytes.size)
     }
-    if (isMpegTsPayload(bytes)) {
-        return HlsSegmentCheck(true, "mpegts", bytes = bytes.size)
-    }
-    if (isIsoBmffPayload(bytes)) {
-        return HlsSegmentCheck(true, "bmff", bytes = bytes.size)
-    }
     if (isPrintableText(bytes)) {
         return HlsSegmentCheck(false, "text-body", bytes = bytes.size)
+    }
+    if ((bytes[0].toInt() and 0xFF) == MPEG_TS_SYNC) {
+        return if (isMpegTsPayload(bytes)) {
+            HlsSegmentCheck(true, "mpegts", bytes = bytes.size)
+        } else {
+            HlsSegmentCheck(false, "invalid-mpegts", bytes = bytes.size)
+        }
+    }
+    if (looksLikeBmffBox(bytes)) {
+        return if (isIsoBmffPayload(bytes)) {
+            HlsSegmentCheck(true, "bmff", bytes = bytes.size)
+        } else {
+            HlsSegmentCheck(false, "invalid-bmff", bytes = bytes.size)
+        }
     }
     return HlsSegmentCheck(true, if (fmp4) "fmp4-binary" else "binary", bytes = bytes.size)
 }
 
-internal fun isMpegTsPayload(bytes: ByteArray): Boolean =
-    bytes.isNotEmpty() && (bytes[0].toInt() and 0xFF) == MPEG_TS_SYNC
+private fun looksLikeBmffBox(bytes: ByteArray): Boolean {
+    if (bytes.size < MIN_BMFF_BOX_BYTES) return false
+    return bmffBoxType(bytes) in ISO_BMFF_BOXES
+}
+
+private fun bmffBoxType(bytes: ByteArray): String =
+    bytes.copyOfRange(4, 8).decodeToString().lowercase()
+
+internal fun isMpegTsPayload(bytes: ByteArray): Boolean {
+    if (bytes.size < MIN_MPEG_TS_BYTES) return false
+    if (isPrintableText(bytes)) return false
+    if ((bytes[0].toInt() and 0xFF) != MPEG_TS_SYNC) return false
+    var offset = MPEG_TS_PACKET_BYTES
+    var checked = 0
+    while (offset < bytes.size && checked < MAX_MPEG_TS_PACKETS_CHECKED) {
+        if ((bytes[offset].toInt() and 0xFF) != MPEG_TS_SYNC) return false
+        offset += MPEG_TS_PACKET_BYTES
+        checked += 1
+    }
+    return true
+}
 
 internal fun isIsoBmffPayload(bytes: ByteArray): Boolean {
-    if (bytes.size < 8) return false
-    val boxType = bytes.copyOfRange(4, 8).decodeToString().lowercase()
-    return boxType in ISO_BMFF_BOXES
+    if (bytes.size < MIN_BMFF_BOX_BYTES) return false
+    if (isPrintableText(bytes)) return false
+    val boxSize = unsignedInt(bytes, 0)
+    if (boxSize != 0L && boxSize < MIN_BMFF_BOX_BYTES) return false
+    val boxType = bmffBoxType(bytes)
+    if (boxType !in ISO_BMFF_BOXES) return false
+    if (boxType in SMALL_BMFF_BOXES && boxSize > MAX_SMALL_BMFF_BOX_BYTES) return false
+    return true
 }
+
+private fun unsignedInt(bytes: ByteArray, offset: Int): Long =
+    ((bytes[offset].toLong() and 0xFF) shl 24) or
+        ((bytes[offset + 1].toLong() and 0xFF) shl 16) or
+        ((bytes[offset + 2].toLong() and 0xFF) shl 8) or
+        (bytes[offset + 3].toLong() and 0xFF)
 
 internal fun isPlaceholderImage(bytes: ByteArray): Boolean {
     if (startsWithBytes(bytes, PNG_MAGIC)) return true
@@ -260,7 +298,13 @@ private const val EXT_X_MAP = "#EXT-X-MAP"
 private const val STREAM_INF = "#EXT-X-STREAM-INF"
 private const val SEGMENT_RANGE_BYTES = 2048
 private const val MPEG_TS_SYNC = 0x47
+private const val MPEG_TS_PACKET_BYTES = 188
+private const val MIN_MPEG_TS_BYTES = 4
+private const val MAX_MPEG_TS_PACKETS_CHECKED = 16
+private const val MIN_BMFF_BOX_BYTES = 8
+private const val MAX_SMALL_BMFF_BOX_BYTES = 4096L
 private val ISO_BMFF_BOXES = setOf("ftyp", "moov", "styp", "moof", "mdat", "sidx")
+private val SMALL_BMFF_BOXES = setOf("ftyp", "styp")
 private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
 private val JPEG_MAGIC = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
 private val GIF87_MAGIC = "GIF87a".encodeToByteArray()

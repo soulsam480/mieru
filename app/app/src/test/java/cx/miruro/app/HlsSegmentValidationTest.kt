@@ -181,6 +181,103 @@ class HlsSegmentValidationTest {
         assertEquals(initUrl, fetcher.requests.single().url)
     }
 
+    @Test(timeout = 10_000)
+    fun rejects_printable_text_that_starts_with_ts_sync_or_contains_bmff_box_names() = runBlocking {
+        val printableTs = "Gateway Timeout".toByteArray()
+        val printableBmff = "AAAAftyp".toByteArray()
+        val printableMoof = "AAAAmoof".toByteArray()
+
+        assertFalse(isMpegTsPayload(printableTs))
+        assertFalse(isIsoBmffPayload(printableBmff))
+        assertFalse(isIsoBmffPayload(printableMoof))
+
+        for ((name, body) in listOf("ts-text" to printableTs, "bmff-text" to printableBmff)) {
+            val fetcher =
+                FakeFetcher { url, _, _, _ ->
+                    response(url, body, code = 206, contentType = "video/mp2t")
+                }
+            val check =
+                HlsSegmentValidator(fetcher)
+                    .validate(mediaPlaylist, "https://cdn.example/index.m3u8", headers)
+            assertFalse("$name must be rejected", check.accepted)
+            assertEquals("$name reason", "text-body", check.reason)
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun mpegts_checks_packet_boundaries_and_rejects_invalid_sync_structure() = runBlocking {
+        fun packets(count: Int): ByteArray {
+            val bytes = ByteArray(188 * count)
+            for (index in 0 until count) bytes[index * 188] = 0x47
+            return bytes
+        }
+
+        val twoPackets = packets(2)
+        assertTrue(isMpegTsPayload(twoPackets))
+        assertTrue(isMpegTsPayload(packets(1)))
+        assertFalse(isMpegTsPayload(byteArrayOf(0x47)))
+        assertFalse(isMpegTsPayload(byteArrayOf(0x47, 0x00, 0x00)))
+
+        val badSecond = twoPackets.copyOf()
+        badSecond[188] = 0x00
+        assertFalse(isMpegTsPayload(badSecond))
+
+        val goodFetcher =
+            FakeFetcher { url, _, _, _ ->
+                response(url, twoPackets, code = 206, contentType = "application/xml")
+            }
+        val good =
+            HlsSegmentValidator(goodFetcher)
+                .validate(mediaPlaylist, "https://cdn.example/index.m3u8", headers)
+        assertTrue(good.accepted)
+        assertEquals("mpegts", good.reason)
+
+        val badFetcher =
+            FakeFetcher { url, _, _, _ ->
+                response(url, badSecond, code = 206, contentType = "video/mp2t")
+            }
+        val bad =
+            HlsSegmentValidator(badFetcher)
+                .validate(mediaPlaylist, "https://cdn.example/index.m3u8", headers)
+        assertFalse(bad.accepted)
+        assertEquals("invalid-mpegts", bad.reason)
+    }
+
+    @Test(timeout = 10_000)
+    fun bmff_checks_box_size_and_rejects_printable_or_invalid_headers() = runBlocking {
+        assertTrue(isIsoBmffPayload(byteArrayOf(0, 0, 0, 0x18) + "ftyp".encodeToByteArray()))
+        assertTrue(
+            isIsoBmffPayload(
+                byteArrayOf(0, 0, 0x15, 0xc8.toByte()) + "moof".encodeToByteArray()
+            )
+        )
+        assertFalse(isIsoBmffPayload("AAAAftyp".toByteArray()))
+        assertFalse(isIsoBmffPayload("AAAAftyp".toByteArray() + byteArrayOf(0, 0, 0, 0)))
+        assertFalse(isIsoBmffPayload(byteArrayOf(0, 0, 0, 4) + "ftyp".encodeToByteArray()))
+        assertFalse(isIsoBmffPayload(byteArrayOf(0, 0, 0, 0x18) + "moo".encodeToByteArray()))
+
+        val invalidSize = byteArrayOf(0, 0, 0, 4) + "ftyp".encodeToByteArray()
+        val invalidFetcher =
+            FakeFetcher { url, _, _, _ ->
+                response(url, invalidSize, code = 206, contentType = "video/mp4")
+            }
+        val invalid =
+            HlsSegmentValidator(invalidFetcher)
+                .validate(mediaPlaylist, "https://cdn.example/index.m3u8", headers)
+        assertFalse(invalid.accepted)
+        assertEquals("invalid-bmff", invalid.reason)
+
+        val printableFetcher =
+            FakeFetcher { url, _, _, _ ->
+                response(url, "AAAAftyp".toByteArray(), code = 206, contentType = "video/mp4")
+            }
+        val printable =
+            HlsSegmentValidator(printableFetcher)
+                .validate(mediaPlaylist, "https://cdn.example/index.m3u8", headers)
+        assertFalse(printable.accepted)
+        assertEquals("text-body", printable.reason)
+    }
+
     @Test
     fun master_playlist_follows_relative_variant_then_media_ts() = runBlocking {
         val master =
