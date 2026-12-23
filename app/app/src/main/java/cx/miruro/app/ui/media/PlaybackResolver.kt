@@ -106,10 +106,17 @@ internal class PlaybackResolver(
                 if (cached != null && cached.sources.isNotEmpty()) {
                     val hit = healthyCached(key, cached, preferred)
                     if (hit != null) {
+                        val latest = ResolvedPlaybackCache.get(key)?.subtitles
+                        val freshHit =
+                            if (latest != null && latest != hit.hit.subtitles) {
+                                hit.hit.copy(subtitles = latest)
+                            } else {
+                                hit.hit
+                            }
                         publishCached(
                             context = context,
                             key = key,
-                            hit = hit.hit,
+                            hit = freshHit,
                             healthySourceIds = hit.healthySourceIds,
                             season = season,
                             episode = episode,
