@@ -11,6 +11,7 @@ import cx.miruro.app.data.embed.MirrorSource
 import cx.miruro.app.data.embed.MirrorSourceResolver
 import cx.miruro.app.data.embed.PROVIDER_SESSION_TIMEOUT_MS
 import cx.miruro.app.data.embed.ResolutionSession
+import cx.miruro.app.data.embed.ResolutionState
 import cx.miruro.app.data.embed.ResolvedEmbed
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.embed.SourceStream
@@ -68,7 +69,8 @@ class ShowDetailViewModel(
     private val api: OneShowsApi,
     private val kind: MediaKind,
     private val mirrors: MirrorSourceResolver = MirrorResolver(),
-    private val raceTimeoutMs: Long = RACE_TIMEOUT_MS,
+    /** Safety cap for the first-source wait; defaults to the full session provider budget. */
+    private val firstSourceTimeoutMs: Long = PROVIDER_SESSION_TIMEOUT_MS,
     private val staggerMs: Long = STAGGER_MS,
     private val maxConcurrent: Int = MAX_CONCURRENT,
     private val providerTimeoutMs: Long = PROVIDER_SESSION_TIMEOUT_MS
@@ -308,17 +310,27 @@ class ShowDetailViewModel(
                 return
             }
             val snapshot =
-                withTimeoutOrNull(raceTimeoutMs) {
-                    session.state.first { it.sources.isNotEmpty() || it.finished }
+                when (val wait = awaitFirstSource(session, firstSourceTimeoutMs)) {
+                    is FirstSourceWait.Found -> wait.snapshot
+
+                    FirstSourceWait.TimedOut -> {
+                        logW(
+                            "no mirror returned a playlist within ${firstSourceTimeoutMs}ms " +
+                                "(${System.currentTimeMillis() - startedAt}ms from tap)"
+                        )
+                        failResolve("No mirror returned a playlist")
+                        return
+                    }
+
+                    FirstSourceWait.FinishedEmpty -> {
+                        logW(
+                            "all mirrors settled with no playlist after " +
+                                "${System.currentTimeMillis() - startedAt}ms"
+                        )
+                        failResolve("No mirror returned a playlist")
+                        return
+                    }
                 }
-            if (snapshot == null || snapshot.sources.isEmpty()) {
-                session.cancel()
-                logW(
-                    "no mirror returned a playlist after ${System.currentTimeMillis() - startedAt}ms"
-                )
-                failResolve("No mirror returned a playlist")
-                return
-            }
             logD(
                 "winner=${snapshot.sources.first().label} " +
                     "+${System.currentTimeMillis() - startedAt}ms from tap"
@@ -492,8 +504,43 @@ class ShowDetailViewModel(
     private companion object {
         const val TAG = "ShowDetail"
         const val STAGGER_MS = 200L
-        const val RACE_TIMEOUT_MS = 30_000L
         const val MAX_CONCURRENT = 4
+    }
+}
+
+/** Outcome of waiting for a session's first source or its completion. */
+internal sealed interface FirstSourceWait {
+    data class Found(val snapshot: ResolutionState) : FirstSourceWait
+
+    data object FinishedEmpty : FirstSourceWait
+
+    data object TimedOut : FirstSourceWait
+}
+
+/**
+ * Waits for the first healthy source or for every provider to settle. The default cap is the
+ * full session provider budget, not a fixed 30s race, so slow WebView profiles (up to 75s each,
+ * 151.67s worst-case queue under 180s) are not cancelled before they can finish. A timed-out wait
+ * cancels the live session so its jobs and WebViews do not leak; a session that settles with no
+ * sources fails promptly without waiting for the cap.
+ */
+internal suspend fun awaitFirstSource(
+    session: ResolutionSession,
+    timeoutMs: Long = PROVIDER_SESSION_TIMEOUT_MS
+): FirstSourceWait {
+    val snapshot =
+        withTimeoutOrNull(timeoutMs) {
+            session.state.first { it.sources.isNotEmpty() || it.finished }
+        }
+    return when {
+        snapshot == null -> {
+            session.cancel()
+            FirstSourceWait.TimedOut
+        }
+
+        snapshot.sources.isEmpty() -> FirstSourceWait.FinishedEmpty
+
+        else -> FirstSourceWait.Found(snapshot)
     }
 }
 
