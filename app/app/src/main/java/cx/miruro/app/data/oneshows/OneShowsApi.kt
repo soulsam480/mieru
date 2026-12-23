@@ -9,6 +9,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerializationException
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -110,11 +111,17 @@ class OneShowsApi(private val siteUrl: () -> String = { OneShowsStore.DEFAULT_SI
         episode: Int
     ): List<EmbedProvider> {
         val feed =
-            get(
-                url = "$PROVIDERS/embed_providers?site=${OneShowsStore.feedName(site)}",
-                serializer = ProvidersDto.serializer(),
-                extraHeaders = mapOf("Origin" to site)
-            )
+            try {
+                get(
+                    url = "$PROVIDERS/embed_providers?site=${OneShowsStore.feedName(site)}",
+                    serializer = ProvidersDto.serializer(),
+                    extraHeaders = mapOf("Origin" to site)
+                )
+            } catch (_: SerializationException) {
+                // An unexpected API shape (for example a stream object instead of providers)
+                // must fail like an empty list, not crash the detail screen.
+                return emptyList()
+            }
 
         return feed.providers
             .map { provider ->

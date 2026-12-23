@@ -3,6 +3,8 @@ package cx.miruro.app.data
 /** One pickable source: audio track + provider + server. */
 data class StreamOption(val track: String, val label: String, val stream: ResolvedStream) {
     val subtitleCount: Int get() = stream.subtitles.size
+
+    val sourceId: String get() = stream.sourceId
 }
 
 /**

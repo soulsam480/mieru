@@ -12,5 +12,8 @@ object PlaybackHandoff {
     }
 
     /** Removes and returns the pending request: exactly one player may claim it. */
-    fun take(): PlaybackRequest? = pending.also { pending = null }
+    fun take(): PlaybackRequest? = pending.also {
+        pending = null
+        it?.session?.markHandedOff()
+    }
 }

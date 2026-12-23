@@ -28,8 +28,45 @@ internal data class VidrockStream(
     val type: String,
     val url: String,
     /** Origin of the final embed page, sent as the Referer for playback and health checks. */
-    val referer: String
+    val referer: String,
+    val flag: String = ""
 )
+
+/** One entry of vidrock's provider JSON, kept separate so parsing is testable off the network. */
+@Serializable
+internal data class VidrockProvider(
+    val url: String = "",
+    val language: String = "",
+    val type: String = "",
+    val flag: String = ""
+)
+
+internal fun parseVidrockProviders(body: String): Map<String, VidrockProvider>? =
+    runCatching { vidrockJson.decodeFromString<Map<String, VidrockProvider>>(body) }.getOrNull()
+
+internal fun decryptVidrockStreams(
+    entries: Map<String, VidrockProvider>,
+    key: ByteArray,
+    referer: String
+): List<VidrockStream> = entries.entries.filter {
+    it.value.url.isNotBlank()
+}.mapNotNull { (server, provider) ->
+    runCatching { VidrockCrypto.decrypt(provider.url, key) }
+        .getOrNull()
+        ?.takeIf { it.startsWith("http") }
+        ?.let {
+            VidrockStream(
+                server = server,
+                language = provider.language,
+                type = provider.type,
+                url = it,
+                referer = referer,
+                flag = provider.flag
+            )
+        }
+}
+
+private val vidrockJson = Json { ignoreUnknownKeys = true }
 
 /**
  * Reads vidrock's provider JSON directly. The JSON holds AES-GCM encrypted playlist URLs; the key
@@ -46,8 +83,6 @@ internal object VidrockResolver {
             .callTimeout(CALL_SECONDS, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
-
-    private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile private var cached: CachedKey? = null
 
@@ -84,11 +119,11 @@ internal object VidrockResolver {
             return@withContext emptyList()
         }
         // Bad ids answer 200 with every url empty. That is a miss, not an error.
-        val encrypted = payload.entries.filter { it.value.url.isNotBlank() }
+        val encrypted = payload.filterValues { it.url.isNotBlank() }
         log("api host=${apiUrl.host} providers=${payload.size} encrypted=${encrypted.size}")
         if (encrypted.isEmpty()) return@withContext emptyList()
 
-        val sample = encrypted.first().value.url
+        val sample = encrypted.values.first().url
         val embedHost = hostOf(embedUrl).orEmpty()
         val cachedEntry = cached?.takeIf { it.embedHost == embedHost }
         if (cachedEntry != null) {
@@ -103,7 +138,7 @@ internal object VidrockResolver {
                 }
         cached = entry
 
-        var streams = decryptAll(encrypted, entry.key, entry.referer)
+        var streams = decryptVidrockStreams(encrypted, entry.key, entry.referer)
         log("decrypted=${streams.size}/${encrypted.size} bits=${entry.key.size * 8}")
         if (streams.isEmpty()) {
             // A deploy rotated the key, so the cached one is stale.
@@ -116,7 +151,7 @@ internal object VidrockResolver {
                         return@withContext emptyList()
                     }
             cached = recovered
-            streams = decryptAll(encrypted, recovered.key, recovered.referer)
+            streams = decryptVidrockStreams(encrypted, recovered.key, recovered.referer)
             log("rotation recovered=${streams.size}/${encrypted.size}")
         }
         streams
@@ -132,24 +167,10 @@ internal object VidrockResolver {
         val alternate = if (apiUrl.host == "vidrock.net") "vidrock.to" else "vidrock.net"
         for (host in listOf(apiUrl.host, alternate)) {
             val body = fetchText(apiUrl.newBuilder().host(host).build()) ?: continue
-            val parsed =
-                runCatching { json.decodeFromString<Map<String, VidrockProvider>>(body) }
-                    .getOrNull()
-                    ?: continue
+            val parsed = parseVidrockProviders(body) ?: continue
             if (parsed.isNotEmpty()) return parsed
         }
         return null
-    }
-
-    private fun decryptAll(
-        entries: List<Map.Entry<String, VidrockProvider>>,
-        key: ByteArray,
-        referer: String
-    ): List<VidrockStream> = entries.mapNotNull { (server, provider) ->
-        runCatching { VidrockCrypto.decrypt(provider.url, key) }
-            .getOrNull()
-            ?.takeIf { it.startsWith("http") }
-            ?.let { VidrockStream(server, provider.language, provider.type, it, referer) }
     }
 
     private suspend fun extractKey(
@@ -252,13 +273,6 @@ internal object VidrockResolver {
     private data class Fetched(val url: HttpUrl, val text: String)
 
     private data class CachedKey(val embedHost: String, val key: ByteArray, val referer: String)
-
-    @Serializable
-    private data class VidrockProvider(
-        val url: String = "",
-        val language: String = "",
-        val type: String = ""
-    )
 
     private val BUNDLE = Regex("/assets/index-[A-Za-z0-9_-]+\\.js")
     private const val TAG = "VidrockResolver"

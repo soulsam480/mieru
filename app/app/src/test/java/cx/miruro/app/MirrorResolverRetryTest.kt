@@ -1,13 +1,29 @@
 package cx.miruro.app
 
 import cx.miruro.app.data.embed.ResolvedEmbed
-import cx.miruro.app.data.embed.resolveMirrorSources
+import cx.miruro.app.data.embed.streamMirrorSources
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /** The one-retry rule for a direct set whose candidates are all dead. */
 class MirrorResolverRetryTest {
+
+    private suspend fun resolveSources(
+        direct: Boolean,
+        fetchDirect: suspend () -> List<ResolvedEmbed>,
+        fetchWeb: suspend () -> List<ResolvedEmbed>,
+        health: suspend (List<ResolvedEmbed>) -> List<ResolvedEmbed>,
+        onRetry: (Int) -> Unit = {}
+    ): List<ResolvedEmbed> = streamMirrorSources(
+        direct = direct,
+        fetchDirect = fetchDirect,
+        fetchWeb = fetchWeb,
+        inspect = { candidates, emit ->
+            health(candidates).also { healthy -> healthy.forEach { emit(it) } }
+        },
+        onRetry = onRetry
+    )
 
     private fun stream(name: String, healthy: Boolean) = ResolvedEmbed(
         url = "https://cdn.example/$name.m3u8",
@@ -18,12 +34,31 @@ class MirrorResolverRetryTest {
     private fun List<ResolvedEmbed>.onlyHealthy() = filter { it.provider.startsWith("healthy-") }
 
     @Test(timeout = 10_000)
+    fun healthy_sources_are_emitted_through_the_shared_production_flow() = runBlocking {
+        val emitted = mutableListOf<String>()
+
+        val result =
+            streamMirrorSources(
+                direct = true,
+                fetchDirect = { listOf(stream("fast", healthy = true)) },
+                fetchWeb = { emptyList() },
+                inspect = { candidates, emit ->
+                    candidates.also { list -> list.forEach { emit(it) } }
+                },
+                onSource = { emitted += it.provider }
+            )
+
+        assertEquals(listOf("healthy-fast"), emitted)
+        assertEquals(result.map { it.provider }, emitted)
+    }
+
+    @Test(timeout = 10_000)
     fun an_all_dead_first_set_retries_once_and_returns_the_healthy_retry() = runBlocking {
         var directCalls = 0
         var webCalls = 0
         var retries = 0
 
-        val result = resolveMirrorSources(
+        val result = resolveSources(
             direct = true,
             fetchDirect = {
                 directCalls += 1
@@ -53,7 +88,7 @@ class MirrorResolverRetryTest {
         var webCalls = 0
         var retries = 0
 
-        val result = resolveMirrorSources(
+        val result = resolveSources(
             direct = true,
             fetchDirect = {
                 directCalls += 1
@@ -79,7 +114,7 @@ class MirrorResolverRetryTest {
         var webCalls = 0
         var retries = 0
 
-        val result = resolveMirrorSources(
+        val result = resolveSources(
             direct = true,
             fetchDirect = {
                 directCalls += 1
@@ -105,7 +140,7 @@ class MirrorResolverRetryTest {
         var webCalls = 0
         var retries = 0
 
-        val result = resolveMirrorSources(
+        val result = resolveSources(
             direct = true,
             fetchDirect = {
                 directCalls += 1
@@ -131,7 +166,7 @@ class MirrorResolverRetryTest {
         var webCalls = 0
         var retries = 0
 
-        val result = resolveMirrorSources(
+        val result = resolveSources(
             direct = true,
             fetchDirect = {
                 directCalls += 1
@@ -156,7 +191,7 @@ class MirrorResolverRetryTest {
         var directCalls = 0
         var webCalls = 0
 
-        val result = resolveMirrorSources(
+        val result = resolveSources(
             direct = false,
             fetchDirect = {
                 directCalls += 1

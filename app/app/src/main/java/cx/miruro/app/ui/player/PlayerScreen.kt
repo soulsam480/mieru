@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,9 +44,9 @@ import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.PlaybackPrefsStore
 import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.StyleStore
-import cx.miruro.app.data.embed.MirrorRankStore
 import cx.miruro.app.data.embed.PlaybackRequest
-import cx.miruro.app.data.embed.ResolvedPlaybackCache
+import cx.miruro.app.data.embed.demoteFailedSource
+import cx.miruro.app.data.subtitles.SubtitleLanguages
 import cx.miruro.app.data.windowAt
 import kotlinx.coroutines.delay
 
@@ -100,12 +101,11 @@ fun PlayerScreen(
             // A refused source is demoted, not dropped: the rest of the entry can still play, and a
             // transient blip must not force a full re-resolve.
             direct?.let { request ->
-                val failed = vm.state.value.stream?.provider ?: request.stream.provider
-                ResolvedPlaybackCache.demote(request.cacheKey, failed)?.origin?.let { origin ->
-                    if (origin.isNotBlank()) MirrorRankStore.markFailure(origin)
-                }
+                val sourceId = vm.state.value.stream?.sourceId ?: request.stream.sourceId
+                demoteFailedSource(request.cacheKey, sourceId)
             }
-            vm.nextOptionOnFailure()
+            val position = controller.player.currentPosition.takeIf { it > 0L }
+            vm.nextOptionOnFailure(position)
         }
         controller.onPlaybackEnded = {
             if (vm.nextEpisode() != null) {
@@ -125,24 +125,54 @@ fun PlayerScreen(
     }
 
     var openedEpisode by remember { mutableIntStateOf(state.episode) }
+    var openedSource by remember { mutableStateOf<String?>(null) }
+    var openedRevision by remember { mutableIntStateOf(state.reopenRevision) }
     // Subtitles can arrive after the first open; keying the open on the stream identity keeps the
     // late-subtitle re-open from also being treated as a new source.
     var openedSubtitles by remember { mutableStateOf(state.stream?.subtitles.orEmpty()) }
     var restoreSource by remember { mutableStateOf<RestoreSource?>(null) }
-    val streamKey = state.stream?.let { "${it.url}|${it.provider}" }
-    LaunchedEffect(streamKey, state.startPositionMs, state.episode) {
+    val streamKey = state.stream?.sourceId
+    LaunchedEffect(streamKey, state.startPositionMs, state.episode, state.reopenRevision) {
         val stream = state.stream ?: return@LaunchedEffect
         // A fresh stream retires whatever the previous episode was counting down to.
         upNextSeconds = null
-        chrome.selectedText = null
         val newEpisode = state.episode != openedEpisode
+        val switchPlan = sourceSwitchPlan(newEpisode, openedSource, streamKey)
+        val retrySameSource =
+            !newEpisode &&
+                openedSource != null &&
+                openedSource == streamKey &&
+                state.reopenRevision != openedRevision
+        val restoreTracks = switchPlan.restoreTracks || retrySameSource
+        if (!restoreTracks) chrome.selectedText = null
         openedEpisode = state.episode
+        openedSource = streamKey
+        openedRevision = state.reopenRevision
         openedSubtitles = stream.subtitles
+        if (switchPlan.resetQuality) {
+            chrome.qualityLabel = null
+            controller.useVideoGroup(null)
+        }
+        val restore =
+            if (restoreTracks) {
+                val source = RestoreSource(chrome.selectedAudio, chrome.selectedText)
+                restoreSource = source
+                TrackRestore(
+                    audio = trackChoice(source.audio, controller.audioGroups),
+                    text = trackChoice(source.text, controller.textGroups),
+                    audioStillWanted = { chrome.selectedAudio == source.audio },
+                    textStillWanted = { chrome.selectedText == source.text }
+                )
+            } else {
+                restoreSource = null
+                null
+            }
         controller.open(
             stream,
             state.startPositionMs,
             state.mediaMetadata(animeTitle, direct?.caption),
-            resetSpeed = newEpisode
+            resetSpeed = newEpisode,
+            restore = restore
         )
         chrome.visible = true
     }
@@ -198,10 +228,8 @@ fun PlayerScreen(
         gestures.releaseBrightness()
     }
 
-    // Mirrors beyond the one playing arrive as extra sources, like anime's provider list.
-    LaunchedEffect(direct) {
-        if (direct != null) vm.collectSources(context)
-    }
+    // Progressive sources arrive through the player's view model and append options without
+    // reopening playback; nothing extra to start once the screen is composed.
 
     LaunchedEffect(state.episode) {
         while (true) {
@@ -276,22 +304,35 @@ fun PlayerScreen(
         // An explicit pick wins: it names one track, this loop only names a language.
         if (chrome.selectedText != null) return@LaunchedEffect
 
+        val available =
+            controller.textGroups.flatMap { group ->
+                (0 until group.length).mapNotNull { index ->
+                    group.getTrackFormat(index).language
+                }
+            }
+        val chosen = SubtitleLanguages.chooseLanguage(available, language)
         // Pick the track that matches the language, not track 0 of whatever group contains it:
         // HLS providers can pack every language into one group, which is how Arabic got selected
         // on an English default.
         val match =
-            controller.textGroups.firstNotNullOfOrNull { group ->
-                (0 until group.length)
-                    .firstOrNull { index ->
-                        group.getTrackFormat(index).language?.lowercase()?.startsWith(language) ==
-                            true
-                    }
-                    ?.let { index -> group to index }
+            if (chosen == null) {
+                null
+            } else {
+                controller.textGroups.firstNotNullOfOrNull { group ->
+                    (0 until group.length)
+                        .firstOrNull { index ->
+                            SubtitleLanguages.matches(
+                                group.getTrackFormat(index).language,
+                                chosen
+                            )
+                        }
+                        ?.let { index -> group to index }
+                }
             }
         android.util.Log.d(
             "MiruroPlayer",
-            "subtitle effect: language=$language groups=${controller.textGroups.size} " +
-                "match=${match != null}"
+            "subtitle effect: language=$language chosen=$chosen " +
+                "groups=${controller.textGroups.size} match=${match != null}"
         )
         if (match != null) {
             controller.useTextGroup(match.first, match.second)
@@ -326,14 +367,23 @@ fun PlayerScreen(
     ) {
         PlayerSurface(controller, subtitleStyle, chrome.visible, Modifier.fillMaxSize())
 
-        if (state.loading) {
+        val failure =
+            playbackErrorUi(
+                stateError = state.error,
+                controllerError = controller.lastError,
+                hasStream = state.stream != null,
+                optionCount = state.options.size,
+                isDirect = direct != null
+            )
+
+        if (state.loading && failure == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         }
 
         // Hidden chrome still needs a spinner: a seek into an unbuffered spot looks frozen.
-        if (!chrome.visible && controller.isBuffering && state.stream != null) {
+        if (!chrome.visible && controller.isBuffering && state.stream != null && failure == null) {
             Box(Modifier.align(Alignment.Center)) {
                 CircularProgressIndicator(
                     color = Color.White.copy(alpha = 0.85f),
@@ -343,19 +393,7 @@ fun PlayerScreen(
             }
         }
 
-        val failure = state.error ?: controller.lastError
-        if (failure != null && state.stream == null) {
-            PlaybackFailure(
-                message = failure,
-                onRetry = if (direct == null) {
-                    { vm.load(state.episode) }
-                } else {
-                    null
-                }
-            )
-        }
-
-        if (chrome.visible) {
+        if (chrome.visible && failure == null) {
             Box(Modifier.align(Alignment.Center)) {
                 PlayPauseButton(controller)
             }
@@ -381,7 +419,10 @@ fun PlayerScreen(
                 PlayerBottomBar(
                     controller = controller,
                     chrome = chrome,
-                    hasSources = state.options.size > 1,
+                    hasSources =
+                        state.options.size > 1 ||
+                            state.pendingSources.isNotEmpty() ||
+                            state.unavailableSources.isNotEmpty(),
                     onOpenSheet = { chrome.openSheet = it }
                 )
             }
@@ -427,6 +468,25 @@ fun PlayerScreen(
                 )
             }
         }
+
+        if (failure != null) {
+            PlaybackFailure(
+                error = failure,
+                onRetry = {
+                    controller.clearError()
+                    if (direct == null) {
+                        vm.load(state.episode)
+                    } else {
+                        vm.retryCurrent(controller.player.currentPosition.takeIf { it > 0L })
+                    }
+                },
+                onChooseSource = {
+                    chrome.visible = true
+                    chrome.openSheet = PlayerSheet.Sources
+                },
+                onBack = onBack
+            )
+        }
     }
 
     PlayerSheets(
@@ -434,9 +494,16 @@ fun PlayerScreen(
         chrome = chrome,
         options = state.options,
         selectedSource = state.selected,
+        pendingSources = state.pendingSources,
+        unavailableSources = state.unavailableSources,
+        currentStream = state.stream,
         onSelectSource = { index ->
             // Keep the position when swapping provider/server mid-episode.
             vm.select(index, controller.player.currentPosition)
+        },
+        onSelectQuality = { url ->
+            val index = state.options.indexOfFirst { it.stream.url == url }
+            if (index >= 0) vm.select(index, controller.player.currentPosition)
         },
         style = subtitleStyle,
         onStyleChange = { updated ->
@@ -447,19 +514,35 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun PlaybackFailure(message: String, onRetry: (() -> Unit)?) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun PlaybackFailure(
+    error: PlaybackErrorUi,
+    onRetry: () -> Unit,
+    onChooseSource: () -> Unit,
+    onBack: () -> Unit
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.82f)),
+        contentAlignment = Alignment.Center
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("Cannot play this episode", color = Color.White)
             Text(
-                message,
+                error.message,
                 color = Color.White.copy(alpha = 0.65f),
                 style = MaterialTheme.typography.bodySmall
             )
-            if (onRetry != null) TextButton(onClick = onRetry) { Text("Retry") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (error.canRetry) TextButton(onClick = onRetry) { Text("Retry") }
+                if (error.canChooseSource) {
+                    TextButton(onClick = onChooseSource) { Text("Choose source") }
+                }
+                TextButton(onClick = onBack) { Text("Back") }
+            }
         }
     }
 }

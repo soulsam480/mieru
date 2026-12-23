@@ -15,9 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -227,8 +227,9 @@ fun MiruroNavHost(app: MiruroApp) {
             }
 
             composable(ROUTE_EMBED_PLAYER) {
-                // Claimed once: reading the handoff per-composition would lose it on recompose.
-                val pending = remember { PlaybackHandoff.take() }
+                // Claimed once in a ViewModel so a configuration change does not lose the request.
+                val entry: PlaybackEntryViewModel = viewModel()
+                val pending = entry.request
                 if (pending == null) {
                     LaunchedEffect(Unit) { nav.popBackStack() }
                 } else {

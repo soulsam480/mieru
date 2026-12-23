@@ -59,6 +59,7 @@ import cx.miruro.app.data.WatchlistItem
 import cx.miruro.app.data.WatchlistStore
 import cx.miruro.app.data.embed.EmbedResolver
 import cx.miruro.app.data.embed.PlaybackRequest
+import cx.miruro.app.data.embed.SourceStream
 import cx.miruro.app.data.oneshows.MediaDetail
 import cx.miruro.app.data.oneshows.MediaEpisode
 import cx.miruro.app.data.oneshows.MediaKind
@@ -101,6 +102,10 @@ fun ShowDetailScreen(
         if (kind == MediaKind.MOVIE) "$shareBase/movies/$mediaId" else "$shareBase/tv/$mediaId"
     LaunchedEffect(resolved) {
         if (resolved != null) {
+            val sources =
+                state.resolvedSources.ifEmpty {
+                    listOf(SourceStream(label = resolved.provider, stream = resolved))
+                }
             onPlay(
                 PlaybackRequest(
                     stream = resolved,
@@ -112,7 +117,9 @@ fun ShowDetailScreen(
                     season = state.resolvedSeason,
                     episode = state.resolvedEpisode,
                     startMs = state.resolvedStartMs,
+                    sources = sources,
                     alternates = state.resolvedAlternates,
+                    session = state.resolvedSession,
                     subtitles = state.resolvedSubtitles
                 )
             )
