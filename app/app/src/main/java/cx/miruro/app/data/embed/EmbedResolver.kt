@@ -18,6 +18,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import cx.miruro.app.data.canonicalSourceId
+import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -55,6 +56,7 @@ data class ResolvedEmbed(
 class EmbedResolver {
 
     private val playlistFetcher = PlaylistBodyFetcher()
+    private val vidlinkProxy = VidlinkApiProxy()
 
     suspend fun resolve(
         context: Context,
@@ -171,6 +173,48 @@ class EmbedResolver {
                                     request: WebResourceRequest
                                 ): WebResourceResponse? {
                                     val url = request.url.toString()
+                                    if (isVidlinkApiUrl(url)) {
+                                        if (!request.method.equals("GET", ignoreCase = true)) {
+                                            Log.d(
+                                                TAG,
+                                                "vidlink api proxy skip method=${request.method} " +
+                                                    "path=${request.url.path}"
+                                            )
+                                            return null
+                                        }
+                                        val cookie =
+                                            runCatching {
+                                                CookieManager.getInstance().getCookie(url)
+                                            }
+                                                .getOrNull()
+                                        val attempt =
+                                            vidlinkProxy.intercept(
+                                                url = url,
+                                                requestHeaders = request.requestHeaders,
+                                                cookie = cookie,
+                                                fallbackReferer = embedUrl,
+                                                fallbackUserAgent = USER_AGENT
+                                            )
+                                        val body = attempt.body
+                                        if (body != null) {
+                                            Log.d(
+                                                TAG,
+                                                "vidlink api proxy ok " +
+                                                    "path=${request.url.path} " +
+                                                    "status=${attempt.statusCode} " +
+                                                    "bytes=${body.body.size}"
+                                            )
+                                            return vidlinkWebResourceResponse(body)
+                                        }
+                                        Log.d(
+                                            TAG,
+                                            "vidlink api proxy fallthrough " +
+                                                "path=${request.url.path} " +
+                                                "status=${attempt.statusCode} " +
+                                                "reason=${attempt.reason}"
+                                        )
+                                        return null
+                                    }
                                     if (isPlaylistUrl(url)) {
                                         val headers = headersFor(request, url)
                                         val host =
@@ -238,6 +282,18 @@ class EmbedResolver {
             val cookie =
                 runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
             return extractPlaylistHeaders(request.requestHeaders, cookie)
+        }
+
+        fun vidlinkWebResourceResponse(body: VidlinkProxyBody): WebResourceResponse {
+            val (mimeType, encoding) = proxyContentType(body.contentType)
+            return WebResourceResponse(
+                mimeType,
+                encoding,
+                body.statusCode,
+                if (body.statusCode in 200..299) "OK" else "",
+                body.headers,
+                ByteArrayInputStream(body.body)
+            )
         }
     }
 }
