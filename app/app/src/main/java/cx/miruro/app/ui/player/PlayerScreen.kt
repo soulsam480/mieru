@@ -422,7 +422,15 @@ fun PlayerScreen(
                 PlayPauseButton(controller)
             }
 
-            val navigationReady = !state.isTvEmbed || !state.loading
+            val hasPrevious = vm.hasPreviousEpisode()
+            val hasNext = vm.hasNextEpisode()
+            val navSlots =
+                episodeNavSlots(
+                    isTvEmbed = state.isTvEmbed,
+                    loading = state.loading,
+                    hasPreviousTarget = hasPrevious,
+                    hasNextTarget = hasNext
+                )
             Box(Modifier.align(Alignment.TopCenter)) {
                 PlayerTopBar(
                     title = state.title,
@@ -432,7 +440,7 @@ fun PlayerScreen(
                     isFullscreen = isFullscreen,
                     onBack = onBack,
                     onPreviousEpisode =
-                        if (navigationReady && vm.hasPreviousEpisode()) {
+                        if (navSlots.previousEnabled && hasPrevious) {
                             {
                                 vm.playPrevious(
                                     context,
@@ -444,7 +452,7 @@ fun PlayerScreen(
                             null
                         },
                     onNextEpisode =
-                        if (navigationReady && vm.hasNextEpisode()) {
+                        if (navSlots.nextEnabled && hasNext) {
                             {
                                 vm.playNext(
                                     context,
@@ -456,7 +464,9 @@ fun PlayerScreen(
                             null
                         },
                     onToggleFullscreen = { isFullscreen = !isFullscreen },
-                    onOpenInfo = onOpenInfo
+                    onOpenInfo = onOpenInfo,
+                    showPreviousEpisode = navSlots.showPrevious,
+                    showNextEpisode = navSlots.showNext
                 )
             }
 
