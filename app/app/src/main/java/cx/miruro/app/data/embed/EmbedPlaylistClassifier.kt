@@ -43,7 +43,7 @@ internal suspend fun keepTopLevelPlaylists(
                                 CandidateOutcome(
                                     needed = true,
                                     document =
-                                        document?.takeIf { isUsableHlsDocument(it.body) }
+                                        document?.takeIf { isUsablePlaylistDocument(it.body) }
                                 )
                             }
                         ClassifiedPlaylist(playlist, outcome, index)
@@ -110,6 +110,15 @@ private fun dedupeUnlabelledByCanonical(items: List<ClassifiedPlaylist>): List<C
     return items.filter { chosen[canonicalPlaylistUrl(it.playlist.url)] === it }
 }
 
+/** Playlist-ish request URLs the WebView may emit, HLS, DASH or progressive file. */
+internal fun isPlaylistUrl(url: String): Boolean {
+    val lower = url.lowercase()
+    return lower.contains(".m3u8") ||
+        lower.contains(".mp4") ||
+        isDashLike(url) ||
+        (lower.contains("master") && lower.contains("hls"))
+}
+
 /** True unless the decoded URL path filename ends in `.mp4`; query and directory names are ignored. */
 internal fun isHlsPlaylistCandidate(url: String): Boolean {
     val trimmed = url.trim()
@@ -121,8 +130,8 @@ internal fun isHlsPlaylistCandidate(url: String): Boolean {
     return !fileName.endsWith(".mp4", ignoreCase = true)
 }
 
-private fun isUsableHlsDocument(body: String): Boolean =
-    body.trimStart('\uFEFF', ' ', '\n', '\r', '\t').startsWith("#EXTM3U", ignoreCase = true)
+private fun isUsablePlaylistDocument(body: String): Boolean =
+    isHlsManifestBody(body) || isDashManifestBody(body)
 
 /** Playlist URLs a master playlist points at: variants and alternate media renditions. */
 internal fun referencedPlaylistUrls(master: String, baseUrl: String): Set<String> = buildSet {

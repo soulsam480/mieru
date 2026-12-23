@@ -4,12 +4,15 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -57,7 +60,7 @@ class EmbedResolver {
         context: Context,
         embedUrl: String,
         provider: String,
-        timeoutMs: Long = DEFAULT_TIMEOUT_MS
+        timeoutMs: Long? = null
     ): ResolvedEmbed? = resolveAll(context, embedUrl, provider, timeoutMs).firstOrNull()
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -65,14 +68,17 @@ class EmbedResolver {
         context: Context,
         embedUrl: String,
         provider: String,
-        timeoutMs: Long = DEFAULT_TIMEOUT_MS
+        timeoutMs: Long? = null
     ): List<ResolvedEmbed> {
+        val profile = EmbedHostProfiles.forUrl(embedUrl)
+        val pageTimeoutMs = EmbedHostProfiles.timeoutFor(profile, timeoutMs)
         val raw: List<ResolvedEmbed> =
             withContext(Dispatchers.Main) {
                 val activity = context.findActivity()
+                val host = embedUrl.substringAfter("//").substringBefore("/")
                 Log.d(
                     TAG,
-                    "resolve start host=${embedUrl.substringAfter("//").substringBefore("/")}"
+                    "resolve start host=$host profile=${profile.name} timeoutMs=$pageTimeoutMs"
                 )
 
                 if (activity == null) {
@@ -80,9 +86,10 @@ class EmbedResolver {
                     return@withContext emptyList()
                 }
 
-                // WebViews are heavy; many providers resolve in the background at once, so only
-                // a couple may load pages concurrently.
+                // WebViews are heavy; a small pool keeps slow proof-of-work pages from starving
+                // queued providers while still fitting the whole session's provider budget.
                 webViews.withPermit {
+                    Log.d(TAG, "resolve window host=$host profile=${profile.name}")
                     suspendCancellableCoroutine { continuation ->
                         val root = activity.window?.decorView as? ViewGroup
                         val web =
@@ -92,24 +99,19 @@ class EmbedResolver {
                                 settings.mediaPlaybackRequiresUserGesture = false
                                 settings.userAgentString = USER_AGENT
                             }
+                        runCatching {
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+                        }
+                            .onFailure { Log.w(TAG, "third-party cookies failed: ${it.message}") }
 
                         val session =
                             EmbedSession(
                                 web = web,
                                 root = root,
                                 provider = provider,
-                                onFinished = { result ->
-                                    Log.d(
-                                        TAG,
-                                        if (result.isEmpty()) {
-                                            "resolve timeout"
-                                        } else {
-                                            "resolve ok sources=${result.size} host=" +
-                                                result.first().url
-                                                    .substringAfter("//")
-                                                    .substringBefore("/")
-                                        }
-                                    )
+                                profile = profile,
+                                onFinished = { result, reason ->
+                                    Log.d(TAG, resolveLogLine(result, reason, host))
                                     if (continuation.isActive) {
                                         continuation.resumeWith(Result.success(result))
                                     }
@@ -122,13 +124,63 @@ class EmbedResolver {
                                     session.onPageFinished(url)
                                 }
 
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    val main = request?.isForMainFrame == true
+                                    val message =
+                                        "load error main=$main code=${error?.errorCode} " +
+                                            "desc=${error?.description} " +
+                                            "url=${request?.url.toString().take(120)}"
+                                    if (main) Log.w(TAG, message) else Log.d(TAG, message)
+                                    if (main) session.onMainFrameError("load-error")
+                                }
+
+                                override fun onReceivedHttpError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    errorResponse: WebResourceResponse?
+                                ) {
+                                    val main = request?.isForMainFrame == true
+                                    val status = errorResponse?.statusCode
+                                    val message =
+                                        "http error main=$main status=$status " +
+                                            "url=${request?.url.toString().take(120)}"
+                                    if (main) Log.w(TAG, message) else Log.d(TAG, message)
+                                    if (main) session.onMainFrameError("http-error-$status")
+                                }
+
+                                override fun onReceivedSslError(
+                                    view: WebView?,
+                                    handler: SslErrorHandler?,
+                                    error: SslError?
+                                ) {
+                                    Log.w(
+                                        TAG,
+                                        "ssl error primary=${error?.primaryError} " +
+                                            "url=${error?.url?.take(120)}"
+                                    )
+                                    // Never proceed through a bad certificate; cancel the request.
+                                    handler?.cancel()
+                                }
+
                                 override fun shouldInterceptRequest(
                                     view: WebView?,
                                     request: WebResourceRequest
                                 ): WebResourceResponse? {
                                     val url = request.url.toString()
-                                    if (isPlaylist(url)) {
-                                        session.onPlaylistRequest(url, headersFor(request, url))
+                                    if (isPlaylistUrl(url)) {
+                                        val headers = headersFor(request, url)
+                                        val host =
+                                            url.substringAfter("//").substringBefore("/")
+                                        Log.d(
+                                            TAG,
+                                            "playlist request kind=${playlistKind(url)} " +
+                                                "host=$host headers=${headers.keys}"
+                                        )
+                                        session.onPlaylistRequest(url, headers)
                                     }
                                     return null
                                 }
@@ -140,7 +192,7 @@ class EmbedResolver {
                             .onFailure { Log.w(TAG, "attach failed: ${it.message}") }
 
                         continuation.invokeOnCancellation { session.cancel() }
-                        session.start(embedUrl, timeoutMs)
+                        session.start(embedUrl, pageTimeoutMs)
                     }
                 }
             }
@@ -150,30 +202,42 @@ class EmbedResolver {
 
     private companion object {
         const val TAG = "EmbedResolver"
-        const val DEFAULT_TIMEOUT_MS = 15_000L
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/156.0.0.0 Mobile Safari/537.36"
 
-        val webViews = Semaphore(2)
+        val webViews = Semaphore(EmbedHostProfiles.WEB_VIEW_PERMITS)
 
-        fun isPlaylist(url: String): Boolean {
+        fun resolveLogLine(result: List<ResolvedEmbed>, reason: String, host: String): String =
+            when {
+                result.isNotEmpty() ->
+                    "resolve ok sources=${result.size} reason=$reason host=" +
+                        result.first().url.substringAfter("//").substringBefore("/")
+
+                reason == "timeout" -> "resolve timeout host=$host"
+
+                else -> "resolve empty reason=$reason host=$host"
+            }
+
+        fun playlistKind(url: String): String {
             val lower = url.lowercase()
-            return lower.contains(".m3u8") ||
-                lower.contains(".mp4") ||
-                (lower.contains("master") && lower.contains("hls"))
+            return when {
+                isDashLike(url) -> "dash"
+
+                lower.contains(".m3u8") ||
+                    (lower.contains("master") && lower.contains("hls")) -> "hls"
+
+                lower.contains(".mp4") -> "mp4"
+
+                else -> "other"
+            }
         }
 
         /** Only headers a CDN checks survive; the cookie jar is read separately. */
-        fun headersFor(request: WebResourceRequest, url: String): Map<String, String> = buildMap {
-            request.requestHeaders.forEach { (name, value) ->
-                when (name.lowercase()) {
-                    "referer", "origin", "user-agent" -> put(name, value)
-                }
-            }
-            CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }?.let {
-                put("Cookie", it)
-            }
+        fun headersFor(request: WebResourceRequest, url: String): Map<String, String> {
+            val cookie =
+                runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+            return extractPlaylistHeaders(request.requestHeaders, cookie)
         }
     }
 }
@@ -187,7 +251,8 @@ private class EmbedSession(
     private val web: WebView,
     private val root: ViewGroup?,
     private val provider: String,
-    private val onFinished: (List<ResolvedEmbed>) -> Unit
+    private val profile: EmbedHostProfile,
+    private val onFinished: (List<ResolvedEmbed>, String) -> Unit
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val finished = AtomicBoolean(false)
@@ -213,7 +278,7 @@ private class EmbedSession(
     private var optionAdvance: Runnable? = null
 
     fun start(embedUrl: String, timeoutMs: Long) {
-        val hardTimeout = Runnable { finishNow() }
+        val hardTimeout = Runnable { finishNow("timeout") }
         timeout = hardTimeout
         main.postDelayed(hardTimeout, timeoutMs)
         web.loadUrl(embedUrl)
@@ -222,8 +287,14 @@ private class EmbedSession(
     fun onPageFinished(url: String?) {
         if (finished.get()) return
         Log.d(TAG, "page finished ${url?.take(80)}")
-        web.evaluateJavascript(START_PLAYBACK_JS, null)
+        nudgePlayback()
         probeSelects { result -> onProbed(result) }
+    }
+
+    fun onMainFrameError(reason: String) {
+        if (finished.get()) return
+        Log.w(TAG, "page load failed reason=$reason host=${web.url?.take(80)}")
+        finishNow(reason)
     }
 
     fun onPlaylistRequest(url: String, headers: Map<String, String>) {
@@ -232,7 +303,11 @@ private class EmbedSession(
     }
 
     fun cancel() {
-        finishNow()
+        finishNow("cancelled")
+    }
+
+    private fun nudgePlayback() {
+        runCatching { web.evaluateJavascript(EmbedDomPolicy.PLAYBACK_NUDGE_JS, null) }
     }
 
     private fun onPlaylist(url: String, headers: Map<String, String>) {
@@ -324,12 +399,12 @@ private class EmbedSession(
         if (finished.get() || enumerating || pageProbe != null) return
         val now = SystemClock.uptimeMillis()
         if (pageProbeStartedAt == 0L) pageProbeStartedAt = now
-        if (now - pageProbeStartedAt >= PAGE_SELECT_WAIT_MS) return
+        if (now - pageProbeStartedAt >= profile.selectDetectWaitMs) return
         val runnable =
             Runnable {
                 pageProbe = null
                 if (finished.get() || enumerating || collected.isNotEmpty()) return@Runnable
-                if (SystemClock.uptimeMillis() - pageProbeStartedAt >= PAGE_SELECT_WAIT_MS) {
+                if (SystemClock.uptimeMillis() - pageProbeStartedAt >= profile.selectDetectWaitMs) {
                     return@Runnable
                 }
                 probeSelects { result ->
@@ -356,7 +431,7 @@ private class EmbedSession(
                 probeSelects { result ->
                     if (finished.get() || enumerating) return@probeSelects
                     when {
-                        result == null -> finishNow()
+                        result == null -> finishNow("settled")
 
                         result.options.isNotEmpty() -> startEnumeration(result)
 
@@ -387,8 +462,10 @@ private class EmbedSession(
             Runnable {
                 selectPoll = null
                 if (finished.get() || enumerating) return@Runnable
-                if (SystemClock.uptimeMillis() - selectWaitStartedAt >= SELECT_OPTIONS_WAIT_MS) {
-                    finishNow()
+                if (SystemClock.uptimeMillis() - selectWaitStartedAt >=
+                    profile.selectOptionsWaitMs
+                ) {
+                    finishNow("select-options-timeout")
                     return@Runnable
                 }
                 probeSelects { result ->
@@ -417,7 +494,7 @@ private class EmbedSession(
         enumerating = true
         select = serverSelect
         options.clear()
-        options.addAll(serverSelect.options.take(MAX_SERVER_OPTIONS))
+        options.addAll(serverSelect.options.take(profile.maxServerOptions))
         optionIndex = -1
         advanceOption()
     }
@@ -428,7 +505,7 @@ private class EmbedSession(
         attribution.reset()
         optionIndex += 1
         if (optionIndex >= options.size) {
-            finishNow()
+            finishNow("enumerated")
             return
         }
         val currentSelect = select ?: return
@@ -444,7 +521,7 @@ private class EmbedSession(
         main.postDelayed(
             {
                 if (!finished.get()) {
-                    runCatching { web.evaluateJavascript(START_PLAYBACK_JS, null) }
+                    nudgePlayback()
                 }
             },
             SELECT_NUDGE_MS
@@ -455,7 +532,7 @@ private class EmbedSession(
                 if (!finished.get()) advanceOption()
             }
         optionTimeout = timeoutRunnable
-        main.postDelayed(timeoutRunnable, OPTION_WAIT_MS)
+        main.postDelayed(timeoutRunnable, profile.optionWaitMs)
     }
 
     private fun scheduleAdvanceFromOption(delayMs: Long) {
@@ -484,7 +561,7 @@ private class EmbedSession(
         optionAdvance = null
     }
 
-    private fun finishNow() {
+    private fun finishNow(reason: String) {
         if (!finished.compareAndSet(false, true)) return
         main.post {
             timeout?.let(main::removeCallbacks)
@@ -493,12 +570,10 @@ private class EmbedSession(
             stopPageProbe()
             clearOptionTimers()
             val result = buildResult()
-            runCatching {
-                root?.removeView(web)
-                web.stopLoading()
-                web.destroy()
-            }
-            onFinished(result)
+            runCatching { root?.removeView(web) }
+            runCatching { web.stopLoading() }
+            runCatching { web.destroy() }
+            onFinished(result, reason)
         }
     }
 
@@ -518,19 +593,8 @@ private class EmbedSession(
         const val TAG = "EmbedResolver"
         const val SETTLE_AFTER_FIRST_MS = 400L
         const val SELECT_POLL_MS = 250L
-        const val SELECT_OPTIONS_WAIT_MS = 3_000L
         const val PAGE_PROBE_MS = 350L
-        const val PAGE_SELECT_WAIT_MS = 3_000L
         const val SELECT_NUDGE_MS = 120L
-        const val OPTION_WAIT_MS = 1_200L
-        const val MAX_SERVER_OPTIONS = 12
-        const val START_PLAYBACK_JS =
-            "(function(){" +
-                "var v=document.querySelector('video');" +
-                "if(v){v.muted=true;v.volume=0;if(v.play){v.play().catch(function(){})}}" +
-                "var b=document.querySelector('[class*=play],[aria-label*=lay],button');" +
-                "if(b){b.click()}" +
-                "})()"
     }
 }
 

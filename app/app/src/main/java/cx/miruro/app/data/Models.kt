@@ -2,6 +2,7 @@ package cx.miruro.app.data
 
 import cx.miruro.app.data.canonicalSourceId
 import cx.miruro.app.data.embed.StreamQuality
+import cx.miruro.app.data.embed.isDashLike
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -166,6 +167,9 @@ data class ResolvedStream(
 ) {
     val isProgressive: Boolean
         get() = mimeHint == "mp4" || url.contains(".mp4", ignoreCase = true)
+
+    val isDash: Boolean
+        get() = mimeHint.equals("dash", ignoreCase = true) || isDashLike(url)
 
     /** Stable source identity; a display label alone can collide between servers. */
     val sourceId: String get() = canonicalSourceId(provider, server, url)

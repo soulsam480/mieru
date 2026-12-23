@@ -75,7 +75,10 @@ class StreamHealthCheck {
                                             prefix = prefix,
                                             hlsLike =
                                                 isHlsLike(url) ||
-                                                    isHlsLike(result.request.url.toString())
+                                                    isHlsLike(result.request.url.toString()),
+                                            dashLike =
+                                                isDashLike(url) ||
+                                                    isDashLike(result.request.url.toString())
                                         ),
                                     contentType = contentType,
                                     prefix = prefix
@@ -145,21 +148,52 @@ internal fun readBoundedText(stream: InputStream, cap: Int): String {
 internal fun isHlsLike(url: String): Boolean = url.contains(".m3u8", ignoreCase = true) ||
     (url.contains("master", ignoreCase = true) && url.contains("hls", ignoreCase = true))
 
+/** True for a DASH manifest URL, ignoring any query string or fragment. */
+internal fun isDashLike(url: String): Boolean =
+    url.trim().substringBefore('?').substringBefore('#').endsWith(".mpd", ignoreCase = true)
+
+/** A DASH MPD document starts with `<MPD` after optional XML prolog/comments and whitespace. */
+internal fun isDashManifestBody(body: String): Boolean {
+    var text = body.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+    while (true) {
+        text = text.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        if (text.startsWith("<?xml", ignoreCase = true)) {
+            val end = text.indexOf("?>")
+            if (end < 0) return false
+            text = text.substring(end + 2)
+            continue
+        }
+        if (text.startsWith("<!--")) {
+            val end = text.indexOf("-->")
+            if (end < 0) return false
+            text = text.substring(end + 3)
+            continue
+        }
+        break
+    }
+    return text.startsWith("<MPD", ignoreCase = true)
+}
+
+internal fun isHlsManifestBody(body: String): Boolean =
+    body.trimStart('\uFEFF', ' ', '\n', '\r', '\t').startsWith("#EXTM3U", ignoreCase = true)
+
 /**
- * 2xx is enough for a progressive file. HLS must actually be a playlist, because a CDN error page
- * is often a 200 too.
+ * 2xx is enough for a progressive file. HLS and DASH must actually be their manifest, because a
+ * CDN error page is often a 200 too.
  */
 internal fun healthyResponse(
     code: Int,
     contentType: String?,
     prefix: String,
-    hlsLike: Boolean
+    hlsLike: Boolean,
+    dashLike: Boolean = false
 ): Boolean {
     if (code !in 200..299) return false
-    val hls =
-        hlsLike ||
-            contentType?.contains("mpegurl", ignoreCase = true) == true ||
-            contentType?.contains("m3u", ignoreCase = true) == true
-    if (!hls) return true
-    return prefix.trimStart('\uFEFF', ' ', '\n', '\r', '\t').startsWith("#EXTM3U")
+    val type = contentType?.lowercase().orEmpty()
+    val hls = hlsLike || type.contains("mpegurl") || type.contains("m3u")
+    val dash = dashLike || type.contains("dash+xml") || type.contains("mpd")
+    if (!hls && !dash) return true
+    val validHls = hls && isHlsManifestBody(prefix)
+    val validDash = dash && isDashManifestBody(prefix)
+    return validHls || validDash
 }

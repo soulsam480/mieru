@@ -179,4 +179,77 @@ internal object EmbedDomPolicy {
 
     private val SERVER_SELECT_NAME =
         Regex("server|source|embed|mirror|host|provider|stream", RegexOption.IGNORE_CASE)
+
+    /**
+     * True when an element looks like a real play control and not a close, consent, advertisement
+     * or menu control. The label and class must carry a whole-word "play" token (so "display" is
+     * not a match) and no denied action word.
+     */
+    fun isSafePlayControl(
+        label: String,
+        className: String,
+        tag: String = "button",
+        visible: Boolean = true
+    ): Boolean {
+        if (!visible) return false
+        if (tag.equals("video", ignoreCase = true)) return false
+        if (PLAY_DENY.containsMatchIn(label)) return false
+        if (PLAY_DENY.containsMatchIn(className)) return false
+        val meta = "$label $className"
+        return PLAY_TOKEN.containsMatchIn(meta)
+    }
+
+    /**
+     * Mutes and starts videos in the page and same-origin frames, then clicks one targeted play
+     * control when its label/class carries a play token and no denied action. Cross-origin iframes
+     * are left to their own autoplay; the old broad `button` click could hit close or consent
+     * controls, so there is no fallback to arbitrary buttons.
+     */
+    fun playbackNudgeJs(): String = "(function(){" +
+        "var deny=/$PLAY_DENY_PATTERN/i;" +
+        "var play=/$PLAY_TOKEN_PATTERN/i;" +
+        "function nudge(doc){" +
+        "try{" +
+        "var videos=doc.querySelectorAll('video');" +
+        "for(var i=0;i<videos.length;i++){" +
+        "var v=videos[i];" +
+        "try{v.muted=true;v.volume=0;" +
+        "if(v.play){var p=v.play();if(p&&p.catch)p.catch(function(){})}}catch(e){}" +
+        "}" +
+        "var nodes=doc.querySelectorAll('button,[role=button],[class*=play],[class*=Play]," +
+        "[aria-label*=lay],[title*=lay],[data-testid*=play]');" +
+        "for(var j=0;j<nodes.length;j++){" +
+        "var el=nodes[j];" +
+        "var label=((el.getAttribute&&(el.getAttribute('aria-label')||" +
+        "el.getAttribute('title')))||'')+' '+((el.textContent||'').trim());" +
+        "var cls=((el.className||'')+'');" +
+        "var meta=label+' '+cls;" +
+        "if(deny.test(meta)||!play.test(meta))continue;" +
+        "if(el.disabled)continue;" +
+        "var r=el.getBoundingClientRect?el.getBoundingClientRect():null;" +
+        "if(r&&r.width<=0&&r.height<=0)continue;" +
+        "try{el.click();}catch(e){}" +
+        "break;" +
+        "}" +
+        "}catch(e){}" +
+        "}" +
+        "nudge(document);" +
+        "var frames=document.querySelectorAll('iframe');" +
+        "for(var k=0;k<frames.length;k++){" +
+        "try{var d=frames[k].contentDocument;if(d)nudge(d);}catch(e){}" +
+        "}" +
+        "})()"
+
+    val PLAYBACK_NUDGE_JS: String = playbackNudgeJs()
+
+    private const val PLAY_DENY_PATTERN =
+        "\\b(close|dismiss|consent|cookie|accept|decline|privacy|settings|menu|server|source|" +
+            "episode|next|previous|prev|fullscreen|mute|volume|share|download|ad|ads|advert|" +
+            "sponsor|promo|login|sign|language|subtitle|caption|cc|quality|audio|speed|rate|" +
+            "pip|picture|replay|loop|watchlist|bookmark|pause|stop|rewind|forward|seek|skip)\\b"
+
+    private const val PLAY_TOKEN_PATTERN = "(^|[^a-z])play([^a-z]|$)"
+
+    private val PLAY_DENY = Regex(PLAY_DENY_PATTERN, RegexOption.IGNORE_CASE)
+    private val PLAY_TOKEN = Regex(PLAY_TOKEN_PATTERN, RegexOption.IGNORE_CASE)
 }

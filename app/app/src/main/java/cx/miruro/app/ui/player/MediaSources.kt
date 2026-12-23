@@ -49,13 +49,17 @@ internal object MediaSources {
             MediaItem.Builder()
                 .setUri(stream.url)
                 .setMediaMetadata(metadata ?: MediaMetadata.EMPTY)
-                .setMimeType(
-                    if (stream.isProgressive) MimeTypes.VIDEO_MP4 else MimeTypes.APPLICATION_M3U8
-                )
+                .setMimeType(media3MimeType(stream))
                 .setSubtitleConfigurations(stream.subtitles.map(::subtitleConfiguration))
                 .build()
 
         return DefaultMediaSourceFactory(dataSource).createMediaSource(mediaItem)
+    }
+
+    internal fun media3MimeType(stream: ResolvedStream): String = when {
+        stream.isProgressive -> MimeTypes.VIDEO_MP4
+        stream.isDash -> MimeTypes.APPLICATION_MPD
+        else -> MimeTypes.APPLICATION_M3U8
     }
 
     private fun subtitleConfiguration(subtitle: Subtitle): MediaItem.SubtitleConfiguration =

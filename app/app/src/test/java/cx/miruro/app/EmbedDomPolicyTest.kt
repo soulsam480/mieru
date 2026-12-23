@@ -140,4 +140,32 @@ class EmbedDomPolicyTest {
         policy.reset()
         assertFalse(policy.shouldAdvance(3_000L))
     }
+
+    @Test
+    fun safe_play_policy_targets_play_controls_only() {
+        assertTrue(EmbedDomPolicy.isSafePlayControl("Play", "jw-display-icon-display"))
+        assertTrue(EmbedDomPolicy.isSafePlayControl("", "vjs-big-play-button"))
+        assertTrue(EmbedDomPolicy.isSafePlayControl("Play video", "btn play"))
+        assertFalse(EmbedDomPolicy.isSafePlayControl("Close", "btn-close"))
+        assertFalse(EmbedDomPolicy.isSafePlayControl("Accept cookies", "consent"))
+        assertFalse(EmbedDomPolicy.isSafePlayControl("Play next episode", "play-next"))
+        assertFalse(EmbedDomPolicy.isSafePlayControl("Server 1", "server-button"))
+        assertFalse(EmbedDomPolicy.isSafePlayControl("Pause", "play-pause"))
+        assertFalse(EmbedDomPolicy.isSafePlayControl("", "display-icon"))
+        assertFalse(EmbedDomPolicy.isSafePlayControl("Play", "play-button", visible = false))
+        assertFalse(EmbedDomPolicy.isSafePlayControl("Play", "play-button", tag = "video"))
+    }
+
+    @Test
+    fun playback_nudge_js_has_no_arbitrary_button_click() {
+        val js = EmbedDomPolicy.playbackNudgeJs()
+
+        assertTrue(js.contains("doc.querySelectorAll('video')"))
+        assertTrue(js.contains("contentDocument"))
+        assertTrue(js.contains("deny.test(meta)"))
+        assertTrue(js.contains("!play.test(meta)"))
+        assertFalse(js.contains("[class*=play],[aria-label*=lay],button"))
+        assertFalse(js.contains("querySelector('button')"))
+        assertEquals(js, EmbedDomPolicy.PLAYBACK_NUDGE_JS)
+    }
 }

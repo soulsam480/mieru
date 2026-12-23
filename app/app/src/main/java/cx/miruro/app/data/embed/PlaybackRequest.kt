@@ -8,7 +8,7 @@ import cx.miruro.app.data.Subtitle
 fun ResolvedEmbed.asStream(subtitles: List<Subtitle> = emptyList()): ResolvedStream =
     ResolvedStream(
         url = url,
-        mimeHint = if (url.contains(".mp4", ignoreCase = true)) "mp4" else "hls",
+        mimeHint = mimeHintFor(url),
         headers = headers,
         subtitles = subtitles,
         provider = provider,
@@ -18,6 +18,12 @@ fun ResolvedEmbed.asStream(subtitles: List<Subtitle> = emptyList()): ResolvedStr
         quality = quality,
         qualities = qualities
     )
+
+internal fun mimeHintFor(url: String): String = when {
+    url.contains(".mp4", ignoreCase = true) -> "mp4"
+    isDashLike(url) -> "dash"
+    else -> "hls"
+}
 
 /**
  * Everything the player needs for a stream the app resolved itself: the playlist, the caption to

@@ -3,6 +3,7 @@ package cx.miruro.app
 import cx.miruro.app.data.embed.PlaylistDocument
 import cx.miruro.app.data.embed.ResolvedEmbed
 import cx.miruro.app.data.embed.isHlsPlaylistCandidate
+import cx.miruro.app.data.embed.isPlaylistUrl
 import cx.miruro.app.data.embed.keepTopLevelPlaylists
 import cx.miruro.app.data.embed.referencedPlaylistUrls
 import kotlinx.coroutines.runBlocking
@@ -521,5 +522,50 @@ class EmbedPlaylistClassifierTest {
 
         assertEquals(listOf(master, mp4), result)
         assertTrue("mp4 must not be fetched for classification", mp4.url !in fetched)
+    }
+
+    @Test
+    fun playlist_url_recognition_includes_dash_with_query_strings() {
+        assertTrue(isPlaylistUrl("https://surge.example/sacdn/index.mpd?host=abc&sc=1"))
+        assertTrue(isPlaylistUrl("https://cdn.example/INDEX.MPD?token=1"))
+        assertTrue(isPlaylistUrl("https://cdn.example/master.m3u8?token=1"))
+        assertTrue(isPlaylistUrl("https://cdn.example/video.mp4?token=1"))
+        assertTrue(isPlaylistUrl("https://cdn.example/master/hls"))
+        assertFalse(isPlaylistUrl("https://cdn.example/script.js"))
+        assertFalse(isPlaylistUrl("https://cdn.example/style.css"))
+        assertTrue(isHlsPlaylistCandidate("https://cdn.example/index.mpd?host=abc"))
+    }
+
+    @Test
+    fun two_unlabelled_dash_manifests_are_both_kept_and_html_is_not_a_manifest() = runBlocking {
+        val mpd =
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+              <Period/>
+            </MPD>
+            """
+                .trimIndent()
+        val first = playlist("https://cdn.example/a/index.mpd?host=1")
+        val second = playlist("https://cdn.example/b/index.mpd?host=2")
+        val docs =
+            mapOf(
+                first.url to document(mpd, first.url),
+                second.url to document(mpd, second.url)
+            )
+
+        val both = keepTopLevelPlaylists(listOf(first, second)) { docs[it.url] }
+        assertEquals(listOf(first, second), both)
+
+        val html = playlist("https://cdn.example/c/index.mpd")
+        val mixed =
+            keepTopLevelPlaylists(listOf(html, second)) { source ->
+                if (source.url == html.url) {
+                    document("<!doctype html><html>blocked</html>", source.url)
+                } else {
+                    docs[source.url]
+                }
+            }
+        assertEquals(listOf(second), mixed)
     }
 }

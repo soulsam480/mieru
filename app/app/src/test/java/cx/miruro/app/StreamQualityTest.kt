@@ -1,11 +1,13 @@
 package cx.miruro.app
 
+import androidx.media3.common.MimeTypes
 import cx.miruro.app.data.embed.METADATA_PROBE_BYTES
 import cx.miruro.app.data.embed.ResolvedEmbed
 import cx.miruro.app.data.embed.StreamProbe
 import cx.miruro.app.data.embed.StreamQuality
 import cx.miruro.app.data.embed.asStream
 import cx.miruro.app.data.embed.inspectEmbed
+import cx.miruro.app.data.embed.mimeHintFor
 import cx.miruro.app.data.embed.parseHlsQualities
 import cx.miruro.app.data.embed.parseHlsVariants
 import cx.miruro.app.data.embed.parseJsonQualities
@@ -14,6 +16,7 @@ import cx.miruro.app.data.embed.qualityLabel
 import cx.miruro.app.data.embed.qualityTier
 import cx.miruro.app.data.embed.readBoundedText
 import cx.miruro.app.data.embed.sourceSupportingText
+import cx.miruro.app.ui.player.MediaSources
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import kotlinx.coroutines.CompletableDeferred
@@ -339,6 +342,51 @@ class StreamQualityTest {
 
         assertEquals(40, result.size)
         assertEquals(40, result.map { it.url }.distinct().size)
+    }
+
+    @Test
+    fun dash_manifest_url_maps_to_dash_mime_and_is_inspected_as_a_plain_source() = runBlocking {
+        val mpd =
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+              <Period/>
+            </MPD>
+            """
+                .trimIndent()
+        val dashUrl = "https://surge.example/sacdn/index.mpd?host=abc&sc=1"
+
+        assertEquals("dash", mimeHintFor(dashUrl))
+        assertEquals("hls", mimeHintFor("https://cdn.example/master.m3u8"))
+        assertEquals("mp4", mimeHintFor("https://cdn.example/video.mp4?x=1"))
+        val dash = candidate(dashUrl).asStream()
+        assertEquals("dash", dash.mimeHint)
+        assertTrue(dash.isDash)
+        assertEquals(mapOf("Referer" to "https://vidrock.to/"), dash.headers)
+        assertEquals(MimeTypes.APPLICATION_MPD, MediaSources.media3MimeType(dash))
+        assertEquals(
+            MimeTypes.APPLICATION_M3U8,
+            MediaSources.media3MimeType(candidate("https://cdn.example/master.m3u8").asStream())
+        )
+        assertEquals(
+            MimeTypes.VIDEO_MP4,
+            MediaSources.media3MimeType(candidate("https://cdn.example/v.mp4").asStream())
+        )
+
+        val base = candidate(dashUrl)
+        val source = inspectEmbed(base) { StreamProbe(true, "application/dash+xml", mpd) }
+        assertEquals(listOf(base), source)
+        assertTrue(source.single().qualities.isEmpty())
+
+        assertTrue(
+            "an HTML error page at an .mpd URL must not become a source",
+            inspectEmbed(base) { StreamProbe(false, "text/html", "<html>blocked</html>") }
+                .isEmpty()
+        )
+        assertTrue(
+            "a JSON-looking body at an .mpd URL must not become a source",
+            inspectEmbed(base) { StreamProbe(true, "application/json", "[{broken") }.isEmpty()
+        )
     }
 
     @Test
