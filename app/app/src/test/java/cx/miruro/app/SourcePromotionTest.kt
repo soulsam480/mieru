@@ -172,13 +172,26 @@ class SourcePromotionTest {
             )
 
         val withoutPosition = state.withAutoSelection(1, positionMs = null)
-        assertEquals(1, withoutPosition.selected)
+        assertEquals(listOf(preferred, fallback), withoutPosition.options)
+        assertEquals(0, withoutPosition.selected)
         assertEquals(12_345L, withoutPosition.startPositionMs)
         assertNull(withoutPosition.autoSelect)
         assertEquals(SOURCE_SWITCH_NOTICE, withoutPosition.sourceNotice)
 
         val withPosition = state.withAutoSelection(1, positionMs = 67_890L)
+        assertEquals(0, withPosition.selected)
         assertEquals(67_890L, withPosition.startPositionMs)
         assertEquals(SOURCE_SWITCH_NOTICE, withPosition.sourceNotice)
+    }
+
+    @Test
+    fun auto_selection_of_an_invalid_index_is_a_no_op() {
+        val state =
+            PlayerUiState(
+                embedPlayback = true,
+                options = listOf(fallback, preferred),
+                selected = 0
+            )
+        assertEquals(state, state.withAutoSelection(9, positionMs = 500L))
     }
 }

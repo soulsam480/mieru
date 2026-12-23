@@ -97,8 +97,6 @@ fun PlayerScreen(
     val autoSkipEnabled = remember { autoSkip.settings().introAndOutro }
     var isFullscreen by remember { mutableStateOf(false) }
     var subtitleStyle by remember { mutableStateOf(styles.subtitleStyle()) }
-    // Seconds left on the up-next card; null when no card is showing.
-    var upNextSeconds by remember { mutableStateOf<Int?>(null) }
 
     BackHandler {
         if (isFullscreen) isFullscreen = false else onBack()
@@ -121,11 +119,7 @@ fun PlayerScreen(
             val position = controller.player.currentPosition.takeIf { it > 0L }
             vm.nextOptionOnFailure(position)
         }
-        controller.onPlaybackEnded = {
-            if (vm.hasNextEpisode()) {
-                upNextSeconds = upNextRemainingSeconds(elapsedTicks = 0)
-            }
-        }
+        controller.onPlaybackEnded = { vm.startUpNextCountdown() }
         onDispose {
             vm.saveProgress(
                 controller.player.currentPosition,
@@ -149,7 +143,7 @@ fun PlayerScreen(
     LaunchedEffect(streamKey, state.startPositionMs, state.playbackKey, state.reopenRevision) {
         val stream = state.stream ?: return@LaunchedEffect
         // A fresh stream retires whatever the previous episode was counting down to.
-        upNextSeconds = null
+        vm.cancelUpNextCountdown()
         val newEpisode = state.playbackKey != openedPlaybackKey
         val switchPlan = sourceSwitchPlan(newEpisode, openedSource, streamKey)
         val retrySameSource =
@@ -188,6 +182,7 @@ fun PlayerScreen(
             resetSpeed = newEpisode,
             restore = restore
         )
+        vm.notePlaybackOpened(state)
         chrome.visible = true
     }
 
@@ -215,6 +210,7 @@ fun PlayerScreen(
             resetSpeed = false,
             restore = restore
         )
+        vm.notePlaybackOpened(state)
         controller.player.playWhenReady = wasPlaying
         chrome.visible = true
     }
@@ -311,20 +307,15 @@ fun PlayerScreen(
         }
     }
 
-    // Up-next countdown: a second per tick, then the next episode loads itself at zero.
-    LaunchedEffect(upNextSeconds) {
-        val remaining = upNextSeconds ?: return@LaunchedEffect
-        if (remaining > 0) {
-            delay(UP_NEXT_TICK_MILLIS)
-            upNextSeconds = remaining - 1
-            return@LaunchedEffect
+    // Up-next countdown ticks live in the ViewModel; zero triggers its guarded one-shot action.
+    LaunchedEffect(state.upNextSeconds) {
+        if (state.upNextSeconds == 0) {
+            vm.playUpNextNow(
+                context,
+                controller.player.currentPosition,
+                controller.player.duration.coerceAtLeast(0L)
+            )
         }
-        upNextSeconds = null
-        vm.playNext(
-            context,
-            controller.player.currentPosition,
-            controller.player.duration.coerceAtLeast(0L)
-        )
     }
 
     LaunchedEffect(controller.textGroups, chrome.subtitleLanguage) {
@@ -443,7 +434,6 @@ fun PlayerScreen(
                     onPreviousEpisode =
                         if (navigationReady && vm.hasPreviousEpisode()) {
                             {
-                                upNextSeconds = null
                                 vm.playPrevious(
                                     context,
                                     controller.player.currentPosition,
@@ -456,7 +446,6 @@ fun PlayerScreen(
                     onNextEpisode =
                         if (navigationReady && vm.hasNextEpisode()) {
                             {
-                                upNextSeconds = null
                                 vm.playNext(
                                     context,
                                     controller.player.currentPosition,
@@ -525,7 +514,7 @@ fun PlayerScreen(
             }
         }
 
-        val countdown = upNextSeconds
+        val countdown = state.upNextSeconds
         if (countdown != null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 UpNextCard(
@@ -533,14 +522,13 @@ fun PlayerScreen(
                     nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
                     nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
                     onPlayNow = {
-                        upNextSeconds = null
-                        vm.playNext(
+                        vm.playUpNextNow(
                             context,
                             controller.player.currentPosition,
                             controller.player.duration.coerceAtLeast(0L)
                         )
                     },
-                    onCancel = { upNextSeconds = null }
+                    onCancel = { vm.cancelUpNextCountdown() }
                 )
             }
         }
@@ -636,7 +624,6 @@ private const val SEEK_FEEDBACK_MILLIS = 700L
 private const val PROGRESS_SAVE_MILLIS = 5_000L
 private const val CHROME_TIMEOUT_MILLIS = 4_000L
 private const val HUD_TIMEOUT_MILLIS = 800L
-private const val UP_NEXT_TICK_MILLIS = 1_000L
 private const val SOURCE_NOTICE_MILLIS = 2_500L
 
 /** Big translucent play/pause in the middle, like every other video app. */

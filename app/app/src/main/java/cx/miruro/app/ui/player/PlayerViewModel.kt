@@ -37,6 +37,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +75,8 @@ data class PlayerUiState(
     val reopenRevision: Int = 0,
     /** Option the screen should auto-switch to once the previous source arrives late. */
     val autoSelect: Int? = null,
+    /** Seconds left on the up-next card; null when no card is showing. */
+    val upNextSeconds: Int? = null,
     /** Short non-blocking notice, such as a preferred-source auto switch. */
     val sourceNotice: String? = null,
     val loading: Boolean = true,
@@ -116,6 +119,7 @@ internal fun PlayerUiState.forEpisode(
     reopenRevision = 0,
     subtitleRevision = 0,
     autoSelect = null,
+    upNextSeconds = null,
     sourceNotice = null,
     previousTarget = null,
     nextTarget = null
@@ -140,15 +144,6 @@ internal fun PlayerUiState.progressSnapshot(): ProgressSnapshot = ProgressSnapsh
     kind = kind
 )
 
-/** Applies a late preferred-source switch while keeping the playback position. */
-internal fun PlayerUiState.withAutoSelection(index: Int, positionMs: Long?): PlayerUiState = copy(
-    selected = index,
-    startPositionMs = positionMs ?: startPositionMs,
-    autoSelect = null,
-    sourceNotice = SOURCE_SWITCH_NOTICE,
-    error = null
-)
-
 class PlayerViewModel(
     private val api: MiruroApi,
     private val progress: ProgressStore,
@@ -166,6 +161,8 @@ class PlayerViewModel(
 
     private var cover: String? = null
     private val fallback = PlayerSourceFallback()
+    private val progressTarget = ProgressTargetTracker()
+    private var upNextCountdownJob: Job? = null
     private var currentSession: ResolutionSession? = null
     private var sessionJob: Job? = null
     private var currentResolveJob: Job? = null
@@ -183,12 +180,18 @@ class PlayerViewModel(
         if (direct == null) {
             viewModelScope.launch {
                 runCatching { api.show(animeId) }.onSuccess { show ->
-                    cover =
+                    val fetched =
                         (
                             show.data.firstOrNull {
                                 it.id == animeId
                             } ?: show.data.firstOrNull()
                             )?.coverUrl
+                    cover = fetched
+                    if (fetched != null) {
+                        _state.update {
+                            if (it.artworkUrl == null) it.copy(artworkUrl = fetched) else it
+                        }
+                    }
                 }
             }
             load(startEpisode)
@@ -203,6 +206,7 @@ class PlayerViewModel(
     override fun onCleared() {
         super.onCleared()
         // Leaving the player stops background resolution and tears down any hidden WebView.
+        upNextCountdownJob?.cancel()
         sessionJob?.cancel()
         currentResolveJob?.cancel()
         currentSession?.cancel()
@@ -262,6 +266,7 @@ class PlayerViewModel(
     }
 
     fun load(episode: Int) {
+        cancelUpNextCountdown()
         fallback.reset()
         _state.update {
             it.copy(
@@ -273,7 +278,9 @@ class PlayerViewModel(
                 pendingSources = emptyList(),
                 unavailableSources = emptyList(),
                 selected = 0,
-                reopenRevision = 0
+                reopenRevision = 0,
+                upNextSeconds = null,
+                autoSelect = null
             )
         }
 
@@ -406,42 +413,34 @@ class PlayerViewModel(
         }
     }
 
-    fun saveProgress(positionMs: Long, durationMs: Long) {
-        recordProgress(_state.value, positionMs, durationMs)
+    /** Records the episode identity the controller actually opened; loading targets do not move it. */
+    fun notePlaybackOpened(state: PlayerUiState) {
+        progressTarget.onOpened(state)
     }
 
-    private fun recordProgress(state: PlayerUiState, positionMs: Long, durationMs: Long) {
+    fun saveProgress(positionMs: Long, durationMs: Long) {
+        val target = progressTarget.current ?: return
+        recordProgress(target, positionMs, durationMs)
+    }
+
+    private fun recordProgress(snapshot: ProgressSnapshot, positionMs: Long, durationMs: Long) {
         if (positionMs <= 0L || durationMs <= 0L) return
-
-        if (state.embedPlayback) {
-            val snapshot = state.progressSnapshot()
-            viewModelScope.launch {
-                progress.record(
-                    animeId = snapshot.mediaId,
-                    title = snapshot.title,
-                    cover = snapshot.cover,
-                    episode = snapshot.episode,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
-                    season = snapshot.season,
-                    kind = snapshot.kind
-                )
+        val title =
+            if (snapshot.kind == MediaKind.ANIME.name) {
+                snapshot.title.ifBlank { "Episode" }
+            } else {
+                snapshot.title
             }
-            return
-        }
-
-        val media = state.mediaId
-        val title = state.title.ifBlank { "Episode" }
-        val episode = state.episode
-        val coverUrl = cover
         viewModelScope.launch {
             progress.record(
-                animeId = media,
+                animeId = snapshot.mediaId,
                 title = title,
-                cover = coverUrl,
-                episode = episode,
+                cover = snapshot.cover,
+                episode = snapshot.episode,
                 positionMs = positionMs,
-                durationMs = durationMs
+                durationMs = durationMs,
+                season = snapshot.season,
+                kind = snapshot.kind
             )
         }
     }
@@ -449,6 +448,8 @@ class PlayerViewModel(
     /** Plays the next episode in place, saving progress for the outgoing one first. */
     fun playNext(context: Context, positionMs: Long, durationMs: Long) {
         val current = _state.value
+        if (!current.canTransitionEpisode()) return
+        cancelUpNextCountdown()
         if (current.isTvEmbed) {
             val target = current.nextTarget ?: return
             switchTvEpisode(context, target, positionMs, durationMs)
@@ -460,6 +461,8 @@ class PlayerViewModel(
     /** Plays the previous episode in place, saving progress for the outgoing one first. */
     fun playPrevious(context: Context, positionMs: Long, durationMs: Long) {
         val current = _state.value
+        if (!current.canTransitionEpisode()) return
+        cancelUpNextCountdown()
         if (current.isTvEmbed) {
             val target = current.previousTarget ?: return
             switchTvEpisode(context, target, positionMs, durationMs)
@@ -468,18 +471,45 @@ class PlayerViewModel(
         }
     }
 
-    fun hasNextEpisode(): Boolean {
-        val current = _state.value
-        return if (current.isTvEmbed) current.nextTarget != null else nextEpisode() != null
+    fun hasNextEpisode(): Boolean = _state.value.hasNextPlaybackEpisode()
+
+    fun hasPreviousEpisode(): Boolean = _state.value.hasPreviousPlaybackEpisode()
+
+    /** Starts the up-next countdown once when playback ends; never during loading/failure. */
+    fun startUpNextCountdown() {
+        _state.update { it.startingUpNextCountdown() }
+        val started = _state.value.upNextSeconds ?: return
+        if (started <= 0 || upNextCountdownJob?.isActive == true) return
+        upNextCountdownJob =
+            viewModelScope.launch {
+                while (true) {
+                    val remaining = _state.value.upNextSeconds ?: return@launch
+                    if (remaining <= 0) return@launch
+                    delay(UP_NEXT_TICK_MILLIS)
+                    if (_state.value.upNextSeconds != remaining) return@launch
+                    _state.update { it.advancingUpNext(remaining) }
+                }
+            }
     }
 
-    fun hasPreviousEpisode(): Boolean {
-        val current = _state.value
-        return if (current.isTvEmbed) {
-            current.previousTarget != null
-        } else {
-            previousEpisode() != null
+    fun cancelUpNextCountdown() {
+        upNextCountdownJob?.cancel()
+        upNextCountdownJob = null
+        _state.update { if (it.upNextSeconds == null) it else it.copy(upNextSeconds = null) }
+    }
+
+    /** One-shot Play now / zero-tick action: claim the countdown, then play the next episode. */
+    fun playUpNextNow(context: Context, positionMs: Long, durationMs: Long) {
+        var claimed = false
+        _state.update { state ->
+            val claim = state.claimUpNextAction()
+            claimed = claim.claimed
+            claim.state
         }
+        if (!claimed) return
+        upNextCountdownJob?.cancel()
+        upNextCountdownJob = null
+        playNext(context, positionMs, durationMs)
     }
 
     /** Retry a failed embed resolution for the episode currently on screen. */
@@ -505,7 +535,8 @@ class PlayerViewModel(
                 error = null,
                 reopenRevision = 0,
                 subtitleRevision = 0,
-                autoSelect = null
+                autoSelect = null,
+                upNextSeconds = null
             )
         }
         resolveTvEpisode(
@@ -525,8 +556,8 @@ class PlayerViewModel(
         durationMs: Long
     ) {
         val outgoing = _state.value
-        if (!outgoing.isTvEmbed) return
-        recordProgress(outgoing, positionMs, durationMs)
+        if (!outgoing.isTvEmbed || !outgoing.canTransitionEpisode()) return
+        recordProgress(outgoing.progressSnapshot(), positionMs, durationMs)
         val selector = outgoing.stream?.let { SourceSelector.from(it) }
         cancelResolution()
         fallback.reset()
@@ -598,6 +629,9 @@ class PlayerViewModel(
         val current = _state.value
         if (!current.embedPlayback || current.cacheKey != result.key) return
         val primary = result.stream ?: return
+        val subtitles =
+            ResolvedPlaybackCache.get(result.key)?.subtitles?.takeIf { it.isNotEmpty() }
+                ?: result.subtitles
         val request =
             PlaybackRequest(
                 stream = primary,
@@ -612,7 +646,7 @@ class PlayerViewModel(
                 sources = result.sources,
                 alternates = result.untried,
                 session = result.session,
-                subtitles = result.subtitles
+                subtitles = subtitles
             )
         val options = initialEmbedOptions(request)
         currentSession = result.session
@@ -656,7 +690,8 @@ class PlayerViewModel(
                 pendingSources = emptyList(),
                 unavailableSources = emptyList(),
                 selected = 0,
-                autoSelect = null
+                autoSelect = null,
+                upNextSeconds = null
             )
         }
     }
@@ -735,9 +770,7 @@ class PlayerViewModel(
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
-            if (_state.value.mediaId == media) {
-                tvEpisodes = tvEpisodes + (season to emptyList())
-            }
+            // Leave a failed season unloaded so a later navigation attempt can retry it.
         } finally {
             tvLoadingSeasons -= season
         }
@@ -792,9 +825,6 @@ class PlayerViewModel(
     }
 
     private companion object {
-        fun mediaKindName(raw: String): String =
-            runCatching { MediaKind.valueOf(raw.uppercase()).name }.getOrDefault(raw)
-
         fun initialState(
             animeId: String,
             animeTitle: String,
@@ -814,7 +844,7 @@ class PlayerViewModel(
                     loading = true
                 )
             }
-            val kind = mediaKindName(direct.kind)
+            val kind = mediaKindNameOf(direct.kind)
             return PlayerUiState(
                 episode = direct.episode,
                 season = direct.season,

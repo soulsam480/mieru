@@ -1,0 +1,66 @@
+package cx.miruro.app.ui.player
+
+import cx.miruro.app.data.oneshows.MediaKind
+
+internal const val UP_NEXT_TICK_MILLIS = 1_000L
+
+/** Tracks the episode identity most recently opened on the player controller. */
+internal class ProgressTargetTracker {
+    var current: ProgressSnapshot? = null
+        private set
+
+    fun onOpened(state: PlayerUiState) {
+        current = state.progressSnapshot()
+    }
+}
+
+/** Episode navigation may only start while a real stream is open, not during a load/failure. */
+internal fun PlayerUiState.canTransitionEpisode(): Boolean = !loading && stream != null
+
+internal fun PlayerUiState.hasNextPlaybackEpisode(): Boolean =
+    if (isTvEmbed) nextTarget != null else episodes.any { it.number > episode }
+
+internal fun PlayerUiState.hasPreviousPlaybackEpisode(): Boolean =
+    if (isTvEmbed) previousTarget != null else episodes.any { it.number < episode }
+
+/** Starts the five-second up-next countdown once, only with a playable stream and a next episode. */
+internal fun PlayerUiState.startingUpNextCountdown(): PlayerUiState =
+    if (upNextSeconds != null || !canTransitionEpisode() || !hasNextPlaybackEpisode()) {
+        this
+    } else {
+        copy(upNextSeconds = UP_NEXT_COUNTDOWN_SECONDS)
+    }
+
+/** Advances an active countdown only if no cancel or transition replaced it since the expected tick. */
+internal fun PlayerUiState.advancingUpNext(expected: Int): PlayerUiState =
+    if (upNextSeconds == expected && expected > 0) {
+        copy(upNextSeconds = (expected - 1).coerceAtLeast(0))
+    } else {
+        this
+    }
+
+/** One-shot claim for Play now / zero tick; a second or post-Cancel claim returns false. */
+internal data class UpNextClaim(val state: PlayerUiState, val claimed: Boolean)
+
+internal fun PlayerUiState.claimUpNextAction(): UpNextClaim {
+    if (upNextSeconds == null) return UpNextClaim(this, false)
+    return UpNextClaim(copy(upNextSeconds = null), true)
+}
+
+/** Applies a late preferred-source switch, promoting it beside the selected row. */
+internal fun PlayerUiState.withAutoSelection(index: Int, positionMs: Long?): PlayerUiState {
+    val promoted = options.getOrNull(index) ?: return this
+    val reordered = listOf(promoted) + options.filterIndexed { i, _ -> i != index }
+    return copy(
+        options = reordered,
+        selected = 0,
+        startPositionMs = positionMs ?: startPositionMs,
+        autoSelect = null,
+        sourceNotice = SOURCE_SWITCH_NOTICE,
+        error = null
+    )
+}
+
+/** The normalised media kind name for state from a direct request. */
+internal fun mediaKindNameOf(raw: String): String =
+    runCatching { MediaKind.valueOf(raw.uppercase()).name }.getOrDefault(raw)
