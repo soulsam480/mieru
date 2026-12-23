@@ -168,4 +168,17 @@ class EmbedDomPolicyTest {
         assertFalse(js.contains("querySelector('button')"))
         assertEquals(js, EmbedDomPolicy.PLAYBACK_NUDGE_JS)
     }
+
+    @Test
+    fun frame_src_js_and_parse_handle_webview_json_results() {
+        assertTrue(EmbedDomPolicy.FRAME_SRC_JS.contains("iframe#target"))
+        assertEquals(
+            "https://embed.example/player/1?token=x",
+            EmbedDomPolicy.parseFrameSrc("\"https://embed.example/player/1?token=x\"")
+        )
+        assertNull(EmbedDomPolicy.parseFrameSrc(null))
+        assertNull(EmbedDomPolicy.parseFrameSrc(""))
+        assertNull(EmbedDomPolicy.parseFrameSrc("null"))
+        assertNull(EmbedDomPolicy.parseFrameSrc("\"about:blank\""))
+    }
 }

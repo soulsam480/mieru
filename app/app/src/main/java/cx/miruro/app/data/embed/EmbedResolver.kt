@@ -92,6 +92,7 @@ class EmbedResolver {
                 // queued providers while still fitting the whole session's provider budget.
                 webViews.withPermit {
                     Log.d(TAG, "resolve window host=$host profile=${profile.name}")
+                    val frameLog = FrameDiagnosticLog()
                     suspendCancellableCoroutine { continuation ->
                         val root = activity.window?.decorView as? ViewGroup
                         val web =
@@ -225,6 +226,17 @@ class EmbedResolver {
                                                 "host=$host headers=${headers.keys}"
                                         )
                                         session.onPlaylistRequest(url, headers)
+                                    } else if (
+                                        profile.diagnoseFrames && !request.isForMainFrame
+                                    ) {
+                                        val shape = frameLog.record(url)
+                                        if (shape != null) {
+                                            Log.d(
+                                                TAG,
+                                                "subframe request method=${request.method} " +
+                                                    "url=$shape"
+                                            )
+                                        }
                                     }
                                     return null
                                 }
@@ -568,6 +580,7 @@ private class EmbedSession(
         val option = options[optionIndex]
         activeLabel = EmbedDomPolicy.optionLabel(currentSelect, option)
         optionGotPlaylist = false
+        logOptionSelection(option)
         runCatching {
             web.evaluateJavascript(
                 EmbedDomPolicy.selectOptionJs(currentSelect.index, option.index),
@@ -578,6 +591,7 @@ private class EmbedSession(
             {
                 if (!finished.get()) {
                     nudgePlayback()
+                    logFrameTarget()
                 }
             },
             SELECT_NUDGE_MS
@@ -589,6 +603,34 @@ private class EmbedSession(
             }
         optionTimeout = timeoutRunnable
         main.postDelayed(timeoutRunnable, profile.optionWaitMs)
+    }
+
+    private fun logOptionSelection(option: ServerOption) {
+        if (!profile.diagnoseFrames) return
+        Log.d(
+            TAG,
+            optionDiagnosticLine(optionIndex, activeLabel, absoluteOptionTarget(option.value))
+        )
+    }
+
+    private fun absoluteOptionTarget(raw: String): String? {
+        val value = raw.trim()
+        if (value.isEmpty()) return null
+        if (value.startsWith("http://") || value.startsWith("https://")) return value
+        val base = runCatching { web.url }.getOrNull().orEmpty()
+        return resolveUrl(base, value)
+    }
+
+    private fun logFrameTarget() {
+        if (!profile.diagnoseFrames || finished.get()) return
+        runCatching {
+            web.evaluateJavascript(EmbedDomPolicy.FRAME_SRC_JS) { raw ->
+                if (finished.get()) return@evaluateJavascript
+                val src = EmbedDomPolicy.parseFrameSrc(raw) ?: return@evaluateJavascript
+                val shape = urlShape(src) ?: return@evaluateJavascript
+                Log.d(TAG, "premium iframe target=$shape")
+            }
+        }
     }
 
     private fun scheduleAdvanceFromOption(delayMs: Long) {

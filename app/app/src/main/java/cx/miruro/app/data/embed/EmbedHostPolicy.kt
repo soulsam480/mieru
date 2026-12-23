@@ -17,7 +17,9 @@ internal data class EmbedHostProfile(
     val selectOptionsWaitMs: Long = DEFAULT_SELECT_OPTIONS_WAIT_MS,
     /** How long one selected server option may take to request its playlist. */
     val optionWaitMs: Long = DEFAULT_OPTION_WAIT_MS,
-    val maxServerOptions: Int = DEFAULT_MAX_SERVER_OPTIONS
+    val maxServerOptions: Int = DEFAULT_MAX_SERVER_OPTIONS,
+    /** Emit bounded subframe/option diagnostics for this host (viduki /4). */
+    val diagnoseFrames: Boolean = false
 ) {
     private companion object {
         const val DEFAULT_SELECT_DETECT_WAIT_MS = 3_000L
@@ -31,7 +33,7 @@ internal data class EmbedHostProfile(
  * Pure host matching and wait budgets for the hidden WebView resolver. Timeouts were sized from
  * measured page behavior: vidlink needs ~12s to load its Next.js player and WASM token generator,
  * viduki `/1` and `/2` run an Altcha PoW chain before their API call, and viduki `/4` runs the
- * same chain before filling its server select, which can take longer than 15s.
+ * same chain before filling its server select, then needs extra time per iframe player option.
  */
 internal object EmbedHostProfiles {
     /**
@@ -61,10 +63,11 @@ internal object EmbedHostProfiles {
     val premiumEmbeds =
         EmbedHostProfile(
             name = "viduki-premium",
-            timeoutMs = 75_000L,
+            timeoutMs = 90_000L,
             selectDetectWaitMs = 35_000L,
             selectOptionsWaitMs = 35_000L,
-            optionWaitMs = 2_500L
+            optionWaitMs = 4_000L,
+            diagnoseFrames = true
         )
 
     val vidlink =

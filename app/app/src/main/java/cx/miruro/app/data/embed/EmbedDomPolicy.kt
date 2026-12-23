@@ -172,6 +172,26 @@ internal object EmbedDomPolicy {
         return "Server ${option.index + 1}"
     }
 
+    /**
+     * The current select's iframe source after an option change, for fingerprint-free diagnostics.
+     * A cross-origin iframe still exposes its own `src` URL to the embedding page.
+     */
+    const val FRAME_SRC_JS =
+        "(function(){" +
+            "var f=document.querySelector('iframe#target,iframe#player,iframe');" +
+            "if(!f)return '';" +
+            "return (f.src||f.getAttribute('src')||'');" +
+            "})()"
+
+    /** Decodes the JSON string returned by `evaluateJavascript` for [FRAME_SRC_JS]. */
+    fun parseFrameSrc(raw: String?): String? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty() || text == "null") return null
+        val element = runCatching { Json.parseToJsonElement(text) }.getOrNull()
+        val value = (element as? JsonPrimitive)?.contentOrNull ?: text.trim('"')
+        return value.trim().takeIf { it.isNotEmpty() && it != "about:blank" }
+    }
+
     private fun looksLikeServerSelect(select: ServerSelect): Boolean {
         val meta = "${select.id} ${select.name} ${select.className}"
         return SERVER_SELECT_NAME.containsMatchIn(meta)

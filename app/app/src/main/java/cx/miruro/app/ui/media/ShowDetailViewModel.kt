@@ -519,7 +519,7 @@ internal sealed interface FirstSourceWait {
 
 /**
  * Waits for the first healthy source or for every provider to settle. The default cap is the
- * full session provider budget, not a fixed 30s race, so slow WebView profiles (up to 75s each,
+ * full session provider budget, not a fixed 30s race, so slow WebView profiles (up to 90s each,
  * 151.67s worst-case queue under 180s) are not cancelled before they can finish. A timed-out wait
  * cancels the live session so its jobs and WebViews do not leak; a session that settles with no
  * sources fails promptly without waiting for the cap.

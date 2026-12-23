@@ -61,9 +61,14 @@ class EmbedHostPolicyTest {
         assertTrue("vidfast autoplay needs room", fast.timeoutMs >= 20_000L)
         assertTrue("premium select detection must wait", premium.selectDetectWaitMs >= 30_000L)
         assertTrue("premium select options must wait", premium.selectOptionsWaitMs >= 30_000L)
-        assertTrue("premium option wait too short", premium.optionWaitMs >= 2_000L)
-        assertTrue("premium budget too short", premium.timeoutMs >= 70_000L)
+        assertTrue("premium option wait too short", premium.optionWaitMs >= 4_000L)
+        assertTrue("premium budget too short", premium.timeoutMs >= 90_000L)
         assertTrue(premium.maxServerOptions >= 10)
+        assertTrue("premium frame diagnostics must be enabled", premium.diagnoseFrames)
+        assertFalse("other profiles must not log subframes", main.diagnoseFrames)
+        assertFalse("other profiles must not log subframes", multilang.diagnoseFrames)
+        assertFalse("other profiles must not log subframes", link.diagnoseFrames)
+        assertFalse("other profiles must not log subframes", fast.diagnoseFrames)
         assertTrue(
             "premium timeout must cover option waiting plus full enumeration",
             premium.selectOptionsWaitMs + premium.maxServerOptions * premium.optionWaitMs <=
