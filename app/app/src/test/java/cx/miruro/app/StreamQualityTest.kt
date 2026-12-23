@@ -390,6 +390,24 @@ class StreamQualityTest {
     }
 
     @Test
+    fun dash_mime_wins_over_mp4_in_manifest_path_or_query() {
+        val dashUrl = "https://cdn.example/video.mp4/index.mpd?fallback=video.mp4"
+        val dash = candidate(dashUrl).asStream()
+
+        assertEquals("dash", mimeHintFor(dashUrl))
+        assertEquals("dash", dash.mimeHint)
+        assertTrue(dash.isDash)
+        assertFalse("a DASH manifest must not route as MP4", dash.isProgressive)
+        assertEquals(MimeTypes.APPLICATION_MPD, MediaSources.media3MimeType(dash))
+
+        val mp4 = candidate("https://cdn.example/video.mp4?token=1").asStream()
+        assertEquals("mp4", mp4.mimeHint)
+        assertFalse(mp4.isDash)
+        assertTrue(mp4.isProgressive)
+        assertEquals(MimeTypes.VIDEO_MP4, MediaSources.media3MimeType(mp4))
+    }
+
+    @Test
     fun source_supporting_text_hides_dead_resolution_urls() {
         val healthyUrl = "https://cdn.example/1080.m3u8"
         val deadUrl = "https://cdn.example/720.m3u8"

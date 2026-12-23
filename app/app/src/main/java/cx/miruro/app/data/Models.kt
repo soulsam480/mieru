@@ -165,11 +165,17 @@ data class ResolvedStream(
     val quality: String = "",
     val qualities: List<StreamQuality> = emptyList()
 ) {
-    val isProgressive: Boolean
-        get() = mimeHint == "mp4" || url.contains(".mp4", ignoreCase = true)
-
     val isDash: Boolean
         get() = mimeHint.equals("dash", ignoreCase = true) || isDashLike(url)
+
+    /** DASH wins over an `.mp4` substring in the path or query of the manifest URL. */
+    val isProgressive: Boolean
+        get() =
+            !isDash &&
+                (
+                    mimeHint.equals("mp4", ignoreCase = true) ||
+                        url.contains(".mp4", ignoreCase = true)
+                    )
 
     /** Stable source identity; a display label alone can collide between servers. */
     val sourceId: String get() = canonicalSourceId(provider, server, url)

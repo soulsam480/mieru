@@ -20,8 +20,8 @@ fun ResolvedEmbed.asStream(subtitles: List<Subtitle> = emptyList()): ResolvedStr
     )
 
 internal fun mimeHintFor(url: String): String = when {
-    url.contains(".mp4", ignoreCase = true) -> "mp4"
     isDashLike(url) -> "dash"
+    url.contains(".mp4", ignoreCase = true) -> "mp4"
     else -> "hls"
 }
 

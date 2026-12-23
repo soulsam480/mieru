@@ -57,8 +57,8 @@ internal object MediaSources {
     }
 
     internal fun media3MimeType(stream: ResolvedStream): String = when {
-        stream.isProgressive -> MimeTypes.VIDEO_MP4
         stream.isDash -> MimeTypes.APPLICATION_MPD
+        stream.isProgressive -> MimeTypes.VIDEO_MP4
         else -> MimeTypes.APPLICATION_M3U8
     }
 
