@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cx.miruro.app.data.Subtitle
+import cx.miruro.app.data.embed.DirectProviders
 import cx.miruro.app.data.embed.MirrorRankStore
 import cx.miruro.app.data.embed.MirrorResolver
 import cx.miruro.app.data.embed.MirrorSource
@@ -12,7 +13,6 @@ import cx.miruro.app.data.embed.ResolutionSession
 import cx.miruro.app.data.embed.ResolvedEmbed
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
 import cx.miruro.app.data.embed.SourceStream
-import cx.miruro.app.data.embed.VidrockResolver
 import cx.miruro.app.data.embed.orderCachedSources
 import cx.miruro.app.data.oneshows.MediaDetail
 import cx.miruro.app.data.oneshows.MediaEpisode
@@ -289,7 +289,7 @@ class ShowDetailViewModel(
                     .distinctBy { it.url }
                     .sortedWith(
                         compareBy(
-                            { if (VidrockResolver.supports(it.url)) 0 else 1 },
+                            { if (DirectProviders.supports(it.url)) 0 else 1 },
                             { MirrorRankStore.sortKey(it.url) }
                         )
                     )

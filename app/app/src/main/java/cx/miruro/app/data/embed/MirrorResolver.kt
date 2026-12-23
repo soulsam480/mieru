@@ -34,9 +34,10 @@ interface MirrorSourceResolver {
 
 /**
  * Shared retry/fallback flow used by the production mirror resolver and its tests. A direct set
- * is inspected first; only when it yields no healthy source does Vidrock get one fresh retry and,
- * failing that, the WebView fallback. Healthy sources are emitted through [onSource] as soon as
- * [inspect] confirms them, while the returned list keeps every healthy source once.
+ * is inspected first; only when it yields no healthy source does the direct provider get one
+ * fresh retry and, failing that, the WebView fallback. Healthy sources are emitted through
+ * [onSource] as soon as [inspect] confirms them, while the returned list keeps every healthy
+ * source once.
  */
 internal suspend fun streamMirrorSources(
     direct: Boolean,
@@ -99,9 +100,9 @@ internal fun directEmbed(stream: VidrockStream, label: String): ResolvedEmbed = 
 )
 
 /**
- * One mirror in, healthy playlists out. Vidrock pages resolve over HTTP; every other mirror keeps
- * the hidden-WebView path. A direct failure falls back to the WebView for that URL, so a redeploy
- * that defeats key extraction does not remove the mirror. The outcome feeds the rank store.
+ * One mirror in, healthy playlists out. Supported provider pages resolve over HTTP; every other
+ * mirror keeps the hidden-WebView path. A direct failure falls back to the WebView for that URL,
+ * so a provider change does not remove the mirror. The outcome feeds the rank store.
  */
 class MirrorResolver(
     private val web: EmbedResolver = EmbedResolver(),
@@ -124,7 +125,7 @@ class MirrorResolver(
         onSource: suspend (ResolvedEmbed) -> Unit
     ): List<ResolvedEmbed> {
         val mirror = hostOf(embedUrl)
-        val direct = VidrockResolver.supports(embedUrl)
+        val direct = DirectProviders.supports(embedUrl)
         logD("mirror=$mirror choice=${if (direct) "direct" else "web"}")
 
         val healthy =
@@ -151,7 +152,7 @@ class MirrorResolver(
         health.isHealthy(stream.url, stream.headers)
 
     private suspend fun directSources(embedUrl: String, label: String): List<ResolvedEmbed> = try {
-        VidrockResolver.resolve(embedUrl).map { directEmbed(it, label) }
+        DirectProviders.resolve(embedUrl, label)
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (error: Exception) {

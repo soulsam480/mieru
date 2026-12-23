@@ -75,12 +75,12 @@ private fun ResolvedEmbed.withHlsQualities(playlist: String): ResolvedEmbed {
     return if (parsed.isEmpty()) this else copy(qualities = parsed)
 }
 
-private fun qualityProviderLabel(base: String, label: String): String {
+internal fun qualityProviderLabel(base: String, label: String): String {
     if (label.isBlank() || base.contains(label, ignoreCase = true)) return base
     return "$base · $label"
 }
 
-private fun uniqueQualityLabels(entries: List<StreamQuality>): List<StreamQuality> {
+internal fun uniqueQualityLabels(entries: List<StreamQuality>): List<StreamQuality> {
     val counts = HashMap<String, Int>()
     return entries.map { quality ->
         val base = quality.label.ifBlank { "Quality" }
