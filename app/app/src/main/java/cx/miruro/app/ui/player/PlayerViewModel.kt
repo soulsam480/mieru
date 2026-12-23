@@ -20,6 +20,7 @@ import cx.miruro.app.data.embed.episodeCaption
 import cx.miruro.app.data.embed.initialEmbedOptions
 import cx.miruro.app.data.embed.pendingSourceLabels
 import cx.miruro.app.data.embed.unavailableSourceLabels
+import cx.miruro.app.data.nextEpisodeNumber
 import cx.miruro.app.data.oneshows.EpisodeDirection
 import cx.miruro.app.data.oneshows.EpisodeTarget
 import cx.miruro.app.data.oneshows.MediaEpisode
@@ -30,6 +31,7 @@ import cx.miruro.app.data.oneshows.adjacentSeasonNumber
 import cx.miruro.app.data.oneshows.tvEpisodeNeighbor
 import cx.miruro.app.data.oneshows.tvNavigationEnabled
 import cx.miruro.app.data.parseSkipTimes
+import cx.miruro.app.data.previousEpisodeNumber
 import cx.miruro.app.ui.media.PlaybackResolver
 import cx.miruro.app.ui.media.ResolvedPlayback
 import kotlinx.coroutines.CancellationException
@@ -811,17 +813,13 @@ class PlayerViewModel(
     }
 
     val nextEpisode: () -> Int? = {
-        val episodes = _state.value.episodes
-        val current = _state.value.episode
-        episodes.firstOrNull { it.number > current }?.number
+        val state = _state.value
+        nextEpisodeNumber(state.episodes, state.episode)
     }
 
     val previousEpisode: () -> Int? = {
-        val episodes = _state.value.episodes
-        val current = _state.value.episode
-        _state.value.episodes
-            .lastOrNull { it.number < current }
-            ?.number
+        val state = _state.value
+        previousEpisodeNumber(state.episodes, state.episode)
     }
 
     private companion object {

@@ -97,6 +97,7 @@ fun DetailScreen(
 
     val anime = state.anime
     val title = anime?.title?.best() ?: fallbackTitle
+    val displayEpisodes = state.displayEpisodes
 
     val context = LocalContext.current
     val watchlistRevision by watchlist.revision.collectAsStateWithLifecycle()
@@ -202,14 +203,14 @@ fun DetailScreen(
 
                     item {
                         Text(
-                            "Episodes · ${state.episodes.size}",
+                            "Episodes · ${displayEpisodes.size}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp)
                         )
                     }
 
-                    if (state.episodes.isEmpty()) {
+                    if (displayEpisodes.isEmpty()) {
                         item {
                             Text(
                                 "No episodes available for this entry.",
@@ -220,7 +221,7 @@ fun DetailScreen(
                         }
                     }
 
-                    items(state.episodes, key = { it.episodeNumber }) { episode ->
+                    items(displayEpisodes, key = { it.episodeNumber }) { episode ->
                         EpisodeRow(
                             episode = episode,
                             fraction = state.watched[episode.number]?.fraction,

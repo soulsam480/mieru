@@ -49,7 +49,11 @@ data class ShowDetailUiState(
     val resolvedAlternates: List<MirrorSource> = emptyList(),
     val resolvedSubtitles: List<Subtitle> = emptyList(),
     val resolveError: String? = null
-)
+) {
+    /** Newest-first rows for display; [episodes] stays ascending for playback navigation. */
+    val displayEpisodes: List<MediaEpisode>
+        get() = episodes.sortedByDescending { it.number }
+}
 
 class ShowDetailViewModel(
     private val api: OneShowsApi,
