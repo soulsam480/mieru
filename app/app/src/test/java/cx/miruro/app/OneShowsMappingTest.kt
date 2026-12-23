@@ -2,6 +2,7 @@ package cx.miruro.app
 
 import cx.miruro.app.data.oneshows.MediaKind
 import cx.miruro.app.data.oneshows.OneShowsJson
+import cx.miruro.app.data.oneshows.ProvidersDto
 import cx.miruro.app.data.oneshows.SearchDto
 import cx.miruro.app.data.oneshows.SeasonDetailDto
 import cx.miruro.app.data.oneshows.SeasonInfo
@@ -231,5 +232,38 @@ class OneShowsMappingTest {
         assertEquals(seasonTwo, defaultSeason(listOf(emptyOne, seasonTwo)))
         assertEquals(specials, defaultSeason(listOf(specials)))
         assertNull(defaultSeason(emptyList()))
+    }
+
+    @Test
+    fun providers_payload_tolerates_live_extra_fields_and_unexpected_shapes() {
+        val liveShape =
+            """
+            {
+              "site": "1waves",
+              "resetVersion": 1,
+              "providers": [
+                {"id":"MAIN_2","label":"Main 2",
+                 "movie":"https://www.viduki.net/1/movie/{id}?color=0278fd",
+                 "tv":"https://www.viduki.net/1/tv/{id}/{s}/{e}?color=0278fd"},
+                {"id":"PREMIUM_EMBEDS","label":"Premium embeds",
+                 "movie":"https://www.viduki.net/4/movie/{id}?color=0278fd",
+                 "tv":"https://www.viduki.net/4/tv/{id}/{s}/{e}?color=0278fd"}
+              ]
+            }
+            """
+                .trimIndent()
+
+        val feed = OneShowsJson.decodeFromString(ProvidersDto.serializer(), liveShape)
+        assertEquals(listOf("MAIN_2", "PREMIUM_EMBEDS"), feed.providers.map { it.id })
+
+        val streamShape =
+            OneShowsJson.decodeFromString(
+                ProvidersDto.serializer(),
+                """{"stream":{"url":"https://cdn.example/x.m3u8"}}"""
+            )
+        assertTrue(streamShape.providers.isEmpty())
+        val nullShape =
+            OneShowsJson.decodeFromString(ProvidersDto.serializer(), """{"providers":null}""")
+        assertTrue(nullShape.providers.isEmpty())
     }
 }
