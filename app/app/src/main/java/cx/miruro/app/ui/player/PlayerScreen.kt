@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -103,7 +104,8 @@ fun PlayerScreen(
                 val sourceId = vm.state.value.stream?.sourceId ?: request.stream.sourceId
                 demoteFailedSource(request.cacheKey, sourceId)
             }
-            vm.nextOptionOnFailure()
+            val position = controller.player.currentPosition.takeIf { it > 0L }
+            vm.nextOptionOnFailure(position)
         }
         controller.onPlaybackEnded = {
             if (vm.nextEpisode() != null) {
@@ -124,27 +126,35 @@ fun PlayerScreen(
 
     var openedEpisode by remember { mutableIntStateOf(state.episode) }
     var openedSource by remember { mutableStateOf<String?>(null) }
+    var openedRevision by remember { mutableIntStateOf(state.reopenRevision) }
     // Subtitles can arrive after the first open; keying the open on the stream identity keeps the
     // late-subtitle re-open from also being treated as a new source.
     var openedSubtitles by remember { mutableStateOf(state.stream?.subtitles.orEmpty()) }
     var restoreSource by remember { mutableStateOf<RestoreSource?>(null) }
     val streamKey = state.stream?.sourceId
-    LaunchedEffect(streamKey, state.startPositionMs, state.episode) {
+    LaunchedEffect(streamKey, state.startPositionMs, state.episode, state.reopenRevision) {
         val stream = state.stream ?: return@LaunchedEffect
         // A fresh stream retires whatever the previous episode was counting down to.
         upNextSeconds = null
         val newEpisode = state.episode != openedEpisode
         val switchPlan = sourceSwitchPlan(newEpisode, openedSource, streamKey)
-        if (!switchPlan.restoreTracks) chrome.selectedText = null
+        val retrySameSource =
+            !newEpisode &&
+                openedSource != null &&
+                openedSource == streamKey &&
+                state.reopenRevision != openedRevision
+        val restoreTracks = switchPlan.restoreTracks || retrySameSource
+        if (!restoreTracks) chrome.selectedText = null
         openedEpisode = state.episode
         openedSource = streamKey
+        openedRevision = state.reopenRevision
         openedSubtitles = stream.subtitles
         if (switchPlan.resetQuality) {
             chrome.qualityLabel = null
             controller.useVideoGroup(null)
         }
         val restore =
-            if (switchPlan.restoreTracks) {
+            if (restoreTracks) {
                 val source = RestoreSource(chrome.selectedAudio, chrome.selectedText)
                 restoreSource = source
                 TrackRestore(
@@ -357,14 +367,23 @@ fun PlayerScreen(
     ) {
         PlayerSurface(controller, subtitleStyle, chrome.visible, Modifier.fillMaxSize())
 
-        if (state.loading) {
+        val failure =
+            playbackErrorUi(
+                stateError = state.error,
+                controllerError = controller.lastError,
+                hasStream = state.stream != null,
+                optionCount = state.options.size,
+                isDirect = direct != null
+            )
+
+        if (state.loading && failure == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         }
 
         // Hidden chrome still needs a spinner: a seek into an unbuffered spot looks frozen.
-        if (!chrome.visible && controller.isBuffering && state.stream != null) {
+        if (!chrome.visible && controller.isBuffering && state.stream != null && failure == null) {
             Box(Modifier.align(Alignment.Center)) {
                 CircularProgressIndicator(
                     color = Color.White.copy(alpha = 0.85f),
@@ -374,19 +393,7 @@ fun PlayerScreen(
             }
         }
 
-        val failure = state.error ?: controller.lastError
-        if (failure != null && state.stream == null) {
-            PlaybackFailure(
-                message = failure,
-                onRetry = if (direct == null) {
-                    { vm.load(state.episode) }
-                } else {
-                    null
-                }
-            )
-        }
-
-        if (chrome.visible) {
+        if (chrome.visible && failure == null) {
             Box(Modifier.align(Alignment.Center)) {
                 PlayPauseButton(controller)
             }
@@ -461,6 +468,25 @@ fun PlayerScreen(
                 )
             }
         }
+
+        if (failure != null) {
+            PlaybackFailure(
+                error = failure,
+                onRetry = {
+                    controller.clearError()
+                    if (direct == null) {
+                        vm.load(state.episode)
+                    } else {
+                        vm.retryCurrent(controller.player.currentPosition.takeIf { it > 0L })
+                    }
+                },
+                onChooseSource = {
+                    chrome.visible = true
+                    chrome.openSheet = PlayerSheet.Sources
+                },
+                onBack = onBack
+            )
+        }
     }
 
     PlayerSheets(
@@ -488,19 +514,35 @@ fun PlayerScreen(
 }
 
 @Composable
-private fun PlaybackFailure(message: String, onRetry: (() -> Unit)?) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun PlaybackFailure(
+    error: PlaybackErrorUi,
+    onRetry: () -> Unit,
+    onChooseSource: () -> Unit,
+    onBack: () -> Unit
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.82f)),
+        contentAlignment = Alignment.Center
+    ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("Cannot play this episode", color = Color.White)
             Text(
-                message,
+                error.message,
                 color = Color.White.copy(alpha = 0.65f),
                 style = MaterialTheme.typography.bodySmall
             )
-            if (onRetry != null) TextButton(onClick = onRetry) { Text("Retry") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (error.canRetry) TextButton(onClick = onRetry) { Text("Retry") }
+                if (error.canChooseSource) {
+                    TextButton(onClick = onChooseSource) { Text("Choose source") }
+                }
+                TextButton(onClick = onBack) { Text("Back") }
+            }
         }
     }
 }

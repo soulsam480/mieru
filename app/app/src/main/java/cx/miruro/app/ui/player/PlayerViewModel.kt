@@ -38,6 +38,8 @@ data class PlayerUiState(
     val artworkUrl: String? = null,
     /** Bumped when subtitles arrive after playback started, so the screen can re-attach them. */
     val subtitleRevision: Int = 0,
+    /** Bumped by an explicit retry of the current source, so the screen re-opens it. */
+    val reopenRevision: Int = 0,
     val loading: Boolean = true,
     val error: String? = null
 ) {
@@ -73,6 +75,7 @@ class PlayerViewModel(
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     private var cover: String? = null
+    private val fallback = PlayerSourceFallback()
 
     init {
         if (direct == null) {
@@ -131,6 +134,7 @@ class PlayerViewModel(
     }
 
     fun load(episode: Int) {
+        fallback.reset()
         _state.update {
             it.copy(
                 episode = episode,
@@ -140,7 +144,8 @@ class PlayerViewModel(
                 options = emptyList(),
                 pendingSources = emptyList(),
                 unavailableSources = emptyList(),
-                selected = 0
+                selected = 0,
+                reopenRevision = 0
             )
         }
 
@@ -196,6 +201,12 @@ class PlayerViewModel(
     /** Switch provider/server. Keeps the current playback position when one is supplied. */
     fun select(index: Int, positionMs: Long? = null) {
         if (index !in _state.value.options.indices) return
+        fallback.reset()
+        selectOption(index, positionMs)
+    }
+
+    private fun selectOption(index: Int, positionMs: Long?) {
+        if (index !in _state.value.options.indices) return
         _state.update {
             it.copy(
                 selected = index,
@@ -205,14 +216,30 @@ class PlayerViewModel(
         }
     }
 
-    /** Called when ExoPlayer reports an error: hop to the next source, if any. */
-    fun nextOptionOnFailure(): Boolean {
+    /**
+     * Called when ExoPlayer reports a fatal playback error: try the next option that has not
+     * failed yet, cycling once. Returns false when every option has failed.
+     */
+    fun nextOptionOnFailure(positionMs: Long? = null): Boolean {
         val state = _state.value
-        val next = state.selected + 1
-        if (next > state.options.lastIndex) return false
+        val next = fallback.afterFailure(state.options, state.selected) ?: return false
         android.util.Log.w("MiruroPlayer", "falling back to option $next of ${state.options.size}")
-        select(next)
+        selectOption(next, positionMs)
         return true
+    }
+
+    /** Re-open the current source at the current position after an explicit retry. */
+    fun retryCurrent(positionMs: Long? = null) {
+        val state = _state.value
+        if (state.options.getOrNull(state.selected) == null) return
+        fallback.reset()
+        _state.update {
+            it.copy(
+                startPositionMs = positionMs ?: it.startPositionMs,
+                reopenRevision = it.reopenRevision + 1,
+                error = null
+            )
+        }
     }
 
     fun saveProgress(positionMs: Long, durationMs: Long) {
