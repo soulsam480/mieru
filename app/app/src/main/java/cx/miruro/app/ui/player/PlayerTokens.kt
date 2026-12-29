@@ -18,8 +18,6 @@ internal object PlayerTokens {
     val Disabled = Color.White.copy(alpha = 0.38f)
     val SeekTrack = Color(0xFFC4C4C4).copy(alpha = 0.72f)
     val SeekBuffered = Color.White.copy(alpha = 0.56f)
-    val BrightnessTrack = Color(0xFF4E4A4A)
-    val BrightnessFill = Color(0xFFC4C4C4)
     val SheetSurface = Color(0xFF16161B)
     val SheetSelected = Accent.copy(alpha = 0.16f)
     val PillShape = RoundedCornerShape(50)
@@ -59,8 +57,6 @@ internal object PlayerDimens {
     val SeekTouchHeight = 48.dp
     val ChipLaneBottom = 136.dp
     val ChipLaneBottomLandscape = 130.dp
-    val LeftRailWidth = 56.dp
-    val BrightnessRailHeight = 112.dp
 }
 
 private const val COMPACT_TOP_BAR_WIDTH_DP = 400f

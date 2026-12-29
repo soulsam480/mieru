@@ -6,9 +6,6 @@ import cx.miruro.app.ui.player.GestureKind
 import cx.miruro.app.ui.player.PlayerSheet
 import cx.miruro.app.ui.player.SEEK_STEP_MILLIS
 import cx.miruro.app.ui.player.SEEK_STEP_SECONDS
-import cx.miruro.app.ui.player.brightnessForFraction
-import cx.miruro.app.ui.player.brightnessFraction
-import cx.miruro.app.ui.player.brightnessFractionForY
 import cx.miruro.app.ui.player.brightnessFromSystemLevel
 import cx.miruro.app.ui.player.formatPlaybackTime
 import cx.miruro.app.ui.player.formatRemainingTime
@@ -19,7 +16,6 @@ import cx.miruro.app.ui.player.seekPositionMs
 import cx.miruro.app.ui.player.seekStepDescription
 import cx.miruro.app.ui.player.seekThumbX
 import cx.miruro.app.ui.player.shouldAutoHideChrome
-import cx.miruro.app.ui.player.shouldShowBrightnessHud
 import cx.miruro.app.ui.player.skipMarkerRanges
 import cx.miruro.app.ui.player.topBarIsCompact
 import cx.miruro.app.ui.player.upNextCountdownFraction
@@ -196,25 +192,7 @@ class PlayerUiHelpersTest {
     }
 
     @Test
-    fun brightness_rail_maps_brightness_and_vertical_touch() {
-        assertEquals(0.02f, brightnessForFraction(0f), 0.0001f)
-        assertEquals(1f, brightnessForFraction(1f), 0.0001f)
-        assertEquals(0.51f, brightnessForFraction(0.5f), 0.0001f)
-        assertEquals(0f, brightnessFraction(0.02f), 0.0001f)
-        assertEquals(1f, brightnessFraction(1f), 0.0001f)
-        assertEquals(0.5f, brightnessFraction(brightnessForFraction(0.5f)), 0.0001f)
-        assertEquals(0f, brightnessFraction(-1f), 0.0001f)
-        assertEquals(1f, brightnessFraction(3f), 0.0001f)
-
-        assertEquals(1f, brightnessFractionForY(y = 4f, height = 100f, insetPx = 4f), 0.0001f)
-        assertEquals(0f, brightnessFractionForY(y = 96f, height = 100f, insetPx = 4f), 0.0001f)
-        assertEquals(0.5f, brightnessFractionForY(y = 50f, height = 100f, insetPx = 4f), 0.0001f)
-        assertEquals(1f, brightnessFractionForY(y = 0f, height = 100f, insetPx = 4f), 0.0001f)
-        assertEquals(0f, brightnessFractionForY(y = 200f, height = 100f, insetPx = 4f), 0.0001f)
-    }
-
-    @Test
-    fun system_brightness_level_normalizes_to_the_rail_range() {
+    fun system_brightness_level_normalizes_to_the_window_range() {
         assertEquals(0.02f, brightnessFromSystemLevel(0), 0.0001f)
         assertEquals(1f, brightnessFromSystemLevel(255), 0.0001f)
         assertEquals(1f, brightnessFromSystemLevel(999), 0.0001f)
@@ -222,17 +200,13 @@ class PlayerUiHelpersTest {
     }
 
     @Test
-    fun brightness_gesture_hud_only_appears_without_chrome() {
-        assertFalse(shouldShowBrightnessHud(chromeVisible = true))
-        assertTrue(shouldShowBrightnessHud(chromeVisible = false))
-
+    fun gesture_hud_appears_for_brightness_and_volume_with_chrome_visible_and_hidden() {
         val brightnessHud = GestureHud(GestureKind.Brightness, 0.6f)
-        assertNull(visibleGestureHud(brightnessHud, chromeVisible = true))
-        assertEquals(brightnessHud, visibleGestureHud(brightnessHud, chromeVisible = false))
-        assertNull(visibleGestureHud(null, chromeVisible = false))
-
         val volumeHud = GestureHud(GestureKind.Volume, 0.4f)
-        assertEquals(volumeHud, visibleGestureHud(volumeHud, chromeVisible = true))
-        assertEquals(volumeHud, visibleGestureHud(volumeHud, chromeVisible = false))
+        listOf(true, false).forEach { chromeVisible ->
+            assertEquals(brightnessHud, visibleGestureHud(brightnessHud, chromeVisible))
+            assertEquals(volumeHud, visibleGestureHud(volumeHud, chromeVisible))
+            assertNull(visibleGestureHud(null, chromeVisible))
+        }
     }
 }

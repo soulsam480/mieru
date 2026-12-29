@@ -53,27 +53,11 @@ internal data class SeekFeedback(val seconds: Int)
 internal const val MIN_BRIGHTNESS = 0.02f
 private const val DEFAULT_BRIGHTNESS = 0.5f
 
-/** Maps the vertical rail fraction (0 bottom, 1 top) to the per-window brightness value. */
-internal fun brightnessForFraction(fraction: Float): Float =
-    MIN_BRIGHTNESS + (1f - MIN_BRIGHTNESS) * fraction.coerceIn(0f, 1f)
-
-/** Maps a per-window brightness value back to the rail fraction (0..1). */
-internal fun brightnessFraction(brightness: Float): Float =
-    ((brightness.coerceIn(MIN_BRIGHTNESS, 1f) - MIN_BRIGHTNESS) / (1f - MIN_BRIGHTNESS))
-        .coerceIn(0f, 1f)
-
-/** Fraction for a vertical pointer [y] on a rail of [height] with [insetPx] track ends. */
-internal fun brightnessFractionForY(y: Float, height: Float, insetPx: Float): Float {
-    val trackHeight = (height - insetPx * 2f).coerceAtLeast(1f)
-    return (1f - (y - insetPx) / trackHeight).coerceIn(0f, 1f)
-}
-
-/** The centered brightness HUD and the vertical rail are mutually exclusive indicators. */
-internal fun shouldShowBrightnessHud(chromeVisible: Boolean): Boolean = !chromeVisible
-
-/** Drops a brightness HUD while the rail is on screen; leaves other gesture HUDs alone. */
-internal fun visibleGestureHud(hud: GestureHud?, chromeVisible: Boolean): GestureHud? =
-    if (chromeVisible && hud?.kind == GestureKind.Brightness) null else hud
+/**
+ * The centered HUD is the only indicator for both brightness and volume gestures, so it shows
+ * whether chrome is visible or hidden.
+ */
+internal fun visibleGestureHud(hud: GestureHud?, chromeVisible: Boolean): GestureHud? = hud
 
 /** Normalises the system 0..255 screen brightness setting to the per-window 0..1 range. */
 internal fun brightnessFromSystemLevel(level: Int): Float =
@@ -105,10 +89,6 @@ internal class GestureController(context: Context) {
         windowBrightnessOverride ?: systemBrightness ?: DEFAULT_BRIGHTNESS
     )
         private set
-    var brightnessKnown by mutableStateOf(
-        windowBrightnessOverride != null || systemBrightness != null
-    )
-        private set
 
     private var dragEdge = DragEdge.None
 
@@ -121,9 +101,9 @@ internal class GestureController(context: Context) {
     }
 
     /** [deltaFraction] is positive upwards. */
-    fun drag(deltaFraction: Float, showBrightnessHud: Boolean) {
+    fun drag(deltaFraction: Float) {
         when (dragEdge) {
-            DragEdge.Left -> adjustBrightness(deltaFraction, showBrightnessHud)
+            DragEdge.Left -> adjustBrightness(deltaFraction)
             DragEdge.Right -> adjustVolume(deltaFraction)
             DragEdge.None -> Unit
         }
@@ -155,34 +135,20 @@ internal class GestureController(context: Context) {
                 }
         }
         brightness = systemBrightness ?: DEFAULT_BRIGHTNESS
-        brightnessKnown = systemBrightness != null
         if (hud?.kind == GestureKind.Brightness) hud = null
     }
 
-    /** Applies the same per-window brightness as the left-third drag from the visible rail. */
-    fun setBrightnessFraction(fraction: Float) {
-        applyBrightness(brightnessForFraction(fraction), showHud = false)
+    private fun adjustBrightness(deltaFraction: Float) {
+        applyBrightness(brightness + deltaFraction)
     }
 
-    private fun adjustBrightness(deltaFraction: Float, showHud: Boolean) {
-        applyBrightness(brightness + deltaFraction, showHud = showHud)
-    }
-
-    private fun applyBrightness(value: Float, showHud: Boolean) {
+    private fun applyBrightness(value: Float) {
         brightness = value.coerceIn(MIN_BRIGHTNESS, 1f)
-        brightnessKnown = true
         activity?.window?.let { window ->
             window.attributes =
                 window.attributes.apply { screenBrightness = brightness }
         }
-        hud =
-            if (showHud) {
-                GestureHud(GestureKind.Brightness, brightness)
-            } else if (hud?.kind == GestureKind.Brightness) {
-                null
-            } else {
-                hud
-            }
+        hud = GestureHud(GestureKind.Brightness, brightness)
     }
 
     private fun adjustVolume(deltaFraction: Float) {
@@ -202,8 +168,7 @@ internal fun Modifier.playerGestures(
     onTap: () -> Unit,
     onDoubleTap: (ScreenZone) -> Unit,
     onHoldStart: () -> Unit,
-    onHoldEnd: () -> Unit,
-    chromeVisible: () -> Boolean
+    onHoldEnd: () -> Unit
 ): Modifier {
     // Rebuild the detectors after a rotation: otherwise the zone maths keep using the old bounds.
     val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
@@ -213,7 +178,6 @@ internal fun Modifier.playerGestures(
         onDoubleTap = onDoubleTap,
         onHoldStart = onHoldStart,
         onHoldEnd = onHoldEnd,
-        chromeVisible = chromeVisible,
         orientationKey = orientation
     )
 }
@@ -224,7 +188,6 @@ private fun Modifier.playerGestureModifier(
     onDoubleTap: (ScreenZone) -> Unit,
     onHoldStart: () -> Unit,
     onHoldEnd: () -> Unit,
-    chromeVisible: () -> Boolean,
     orientationKey: Int
 ): Modifier = this
     .pointerInput(Unit) {
@@ -236,10 +199,7 @@ private fun Modifier.playerGestureModifier(
             change.consume()
             // Use the short side so the gesture feels the same in portrait and landscape.
             val span = minOf(size.width, size.height).toFloat().coerceAtLeast(1f)
-            gestures.drag(
-                -dragAmount / span,
-                showBrightnessHud = shouldShowBrightnessHud(chromeVisible())
-            )
+            gestures.drag(-dragAmount / span)
         }
     }
     .pointerInput(Unit) {

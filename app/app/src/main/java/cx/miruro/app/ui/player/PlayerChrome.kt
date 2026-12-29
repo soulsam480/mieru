@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -123,12 +122,7 @@ internal fun PlayerTopBar(
             .background(PlayerTokens.ScrimTop)
     ) {
         val compactBar = topBarIsCompact(maxWidth.value)
-        val startPadding =
-            when {
-                landscape -> PlayerDimens.LeftRailWidth + 4.dp
-                compactBar -> 4.dp
-                else -> 8.dp
-            }
+        val startPadding = if (compactBar) 4.dp else 8.dp
         val endPadding = if (compactBar) 4.dp else 8.dp
         Row(
             modifier = Modifier
@@ -142,13 +136,11 @@ internal fun PlayerTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compactBar) 2.dp else 4.dp)
         ) {
-            if (!landscape) {
-                PlayerFlatIconButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    onClick = onBack
-                )
-            }
+            PlayerFlatIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                onClick = onBack
+            )
 
             Column(
                 modifier = Modifier
@@ -208,53 +200,6 @@ internal fun PlayerTopBar(
                 )
             }
         }
-    }
-}
-
-/** Left utility rail: back (landscape) and the vertical brightness slider. */
-@Composable
-internal fun PlayerLeftRail(
-    includeBack: Boolean,
-    brightness: Float,
-    showFill: Boolean,
-    onBack: () -> Unit,
-    onBrightnessChange: (Float) -> Unit,
-    onInteractionChanged: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(
-                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
-                )
-            )
-            .width(PlayerDimens.LeftRailWidth)
-            .padding(top = if (includeBack) 8.dp else 64.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        if (includeBack) {
-            PlayerFlatIconButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
-                onClick = onBack
-            )
-            Spacer(Modifier.height(6.dp))
-        }
-        Icon(
-            PlayerIcons.Sun,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(Modifier.height(4.dp))
-        PlayerBrightnessRail(
-            brightness = brightness,
-            showFill = showFill,
-            onBrightnessChange = onBrightnessChange,
-            onInteractionChanged = onInteractionChanged,
-            modifier = Modifier.height(PlayerDimens.BrightnessRailHeight)
-        )
     }
 }
 

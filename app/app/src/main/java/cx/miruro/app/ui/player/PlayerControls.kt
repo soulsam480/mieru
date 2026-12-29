@@ -3,8 +3,6 @@ package cx.miruro.app.ui.player
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,35 +22,27 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Flat white icon control with a 44dp touch target and disabled semantics. */
@@ -316,95 +305,6 @@ internal fun PlayerCenterCluster(
             forward = true,
             onClick = onSeekForward
         )
-    }
-}
-
-/** Vertical brightness slider matching the Figma left rail, bound to the gesture controller. */
-@Composable
-internal fun PlayerBrightnessRail(
-    brightness: Float,
-    showFill: Boolean = true,
-    onBrightnessChange: (Float) -> Unit,
-    onInteractionChanged: (Boolean) -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    val fraction = if (showFill) brightnessFraction(brightness) else 0f
-    val report = rememberUpdatedState(onBrightnessChange)
-    val reportInteraction = rememberUpdatedState(onInteractionChanged)
-    Box(
-        modifier = modifier
-            .width(48.dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Brightness"
-                stateDescription =
-                    if (showFill) {
-                        "${(fraction * 100f).roundToInt()}%"
-                    } else {
-                        "Not set"
-                    }
-                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
-                setProgress { target ->
-                    report.value(target.coerceIn(0f, 1f))
-                    true
-                }
-            }
-            .pointerInput(Unit) {
-                val insetPx = 4.dp.toPx()
-                awaitEachGesture {
-                    val down = awaitFirstDown()
-                    down.consume()
-                    reportInteraction.value(true)
-                    try {
-                        report.value(
-                            brightnessFractionForY(
-                                y = down.position.y,
-                                height = size.height.toFloat(),
-                                insetPx = insetPx
-                            )
-                        )
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            change.consume()
-                            if (!change.pressed) break
-                            report.value(
-                                brightnessFractionForY(
-                                    y = change.position.y,
-                                    height = size.height.toFloat(),
-                                    insetPx = insetPx
-                                )
-                            )
-                        }
-                    } finally {
-                        reportInteraction.value(false)
-                    }
-                }
-            }
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val inset = 4.dp.toPx()
-            val trackWidth = 6.dp.toPx()
-            val centerX = size.width / 2f
-            val top = inset
-            val bottom = size.height - inset
-            val trackHeight = (bottom - top).coerceAtLeast(1f)
-            val radius = CornerRadius(trackWidth / 2f, trackWidth / 2f)
-            drawRoundRect(
-                color = PlayerTokens.BrightnessTrack,
-                topLeft = Offset(centerX - trackWidth / 2f, top),
-                size = Size(trackWidth, trackHeight),
-                cornerRadius = radius
-            )
-            val fillHeight = trackHeight * fraction
-            if (fillHeight > 0f) {
-                drawRoundRect(
-                    color = PlayerTokens.BrightnessFill,
-                    topLeft = Offset(centerX - trackWidth / 2f, bottom - fillHeight),
-                    size = Size(trackWidth, fillHeight),
-                    cornerRadius = radius
-                )
-            }
-        }
     }
 }
 

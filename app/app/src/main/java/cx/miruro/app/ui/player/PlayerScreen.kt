@@ -6,9 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -38,7 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -329,7 +326,7 @@ fun PlayerScreen(
         chrome.openSheet,
         chrome.interactionActive
     ) {
-        // A sheet or an active chrome control (seek scrub, brightness drag) holds the bar open;
+        // A sheet or an active chrome control (seek scrub) holds the bar open;
         // auto-hide starts over once the interaction ends.
         if (
             shouldAutoHideChrome(
@@ -434,7 +431,6 @@ fun PlayerScreen(
     val isLandscape =
         LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val showChrome = chrome.visible && failure == null
-    val showChromeState = rememberUpdatedState(showChrome)
     val hasPrevious = vm.hasPreviousEpisode()
     val hasNext = vm.hasNextEpisode()
     val navSlots =
@@ -489,8 +485,7 @@ fun PlayerScreen(
                     }
                 },
                 onHoldStart = controller::beginSpeedBoost,
-                onHoldEnd = controller::endSpeedBoost,
-                chromeVisible = { showChromeState.value }
+                onHoldEnd = controller::endSpeedBoost
             )
     ) {
         PlayerSurface(controller, subtitleStyle, chrome.visible, Modifier.fillMaxSize())
@@ -572,27 +567,6 @@ fun PlayerScreen(
             )
         }
 
-        // Drawn after the top bar so its scrim never dims the Back chevron or brightness rail.
-        AnimatedVisibility(
-            visible = showChrome,
-            enter =
-                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
-                    slideInHorizontally(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
-            exit =
-                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
-                    slideOutHorizontally(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
-            modifier = Modifier.align(Alignment.TopStart)
-        ) {
-            PlayerLeftRail(
-                includeBack = isLandscape,
-                brightness = gestures.brightness,
-                showFill = gestures.brightnessKnown,
-                onBack = onBack,
-                onBrightnessChange = gestures::setBrightnessFraction,
-                onInteractionChanged = reportChromeInteraction
-            )
-        }
-
         AnimatedVisibility(
             visible = showChrome,
             enter =
@@ -664,14 +638,7 @@ fun PlayerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.systemBars)
-                .then(
-                    if (isLandscape) {
-                        Modifier.padding(start = PlayerDimens.LeftRailWidth)
-                    } else {
-                        Modifier
-                    }
-                ),
+                .windowInsetsPadding(WindowInsets.systemBars),
             contentAlignment = Alignment.BottomEnd
         ) {
             val countdown = state.upNextSeconds
