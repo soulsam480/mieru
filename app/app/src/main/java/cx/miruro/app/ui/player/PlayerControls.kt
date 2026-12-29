@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -218,12 +219,12 @@ internal fun PlayerSeekByButton(
     forward: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    diameter: Dp = 56.dp
+    ringDiameter: Dp = PlayerDimens.SeekSkipRing
 ) {
     val description = seekStepDescription(seconds, forward)
     Box(
         modifier = modifier
-            .size(diameter)
+            .size(PlayerDimens.SeekSkipTouchTarget)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
@@ -231,53 +232,56 @@ internal fun PlayerSeekByButton(
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val strokeWidth = 1.25.dp.toPx()
-            val radius = (size.minDimension - strokeWidth * 2f - 2.dp.toPx()) / 2f
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val arcRect =
-                Rect(
-                    left = center.x - radius,
-                    top = center.y - radius,
-                    right = center.x + radius,
-                    bottom = center.y + radius
+        Box(modifier = Modifier.size(ringDiameter), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val strokeWidth = 1.1.dp.toPx()
+                val radius = (size.minDimension - strokeWidth * 2f - 1.dp.toPx()) / 2f
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val arcRect =
+                    Rect(
+                        left = center.x - radius,
+                        top = center.y - radius,
+                        right = center.x + radius,
+                        bottom = center.y + radius
+                    )
+                val startAngle = if (forward) 20f else 160f
+                val sweep = if (forward) 300f else -300f
+                drawArc(
+                    color = Color.White,
+                    startAngle = startAngle,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    topLeft = arcRect.topLeft,
+                    size = arcRect.size,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                 )
-            val startAngle = if (forward) 20f else 160f
-            val sweep = if (forward) 300f else -300f
-            drawArc(
+                val theta = Math.toRadians((startAngle + sweep).toDouble())
+                val cosTheta = cos(theta).toFloat()
+                val sinTheta = sin(theta).toFloat()
+                val tipX = center.x + radius * cosTheta
+                val tipY = center.y + radius * sinTheta
+                val direction = if (forward) 1f else -1f
+                val tangentX = -sinTheta * direction
+                val tangentY = cosTheta * direction
+                val arrowLength = 3.dp.toPx()
+                val arrowWidth = 2.4.dp.toPx()
+                val path =
+                    Path().apply {
+                        moveTo(tipX + tangentX * arrowLength, tipY + tangentY * arrowLength)
+                        lineTo(tipX - cosTheta * arrowWidth, tipY - sinTheta * arrowWidth)
+                        lineTo(tipX + cosTheta * arrowWidth, tipY + sinTheta * arrowWidth)
+                        close()
+                    }
+                drawPath(path, color = Color.White)
+            }
+            Text(
+                seconds.toString(),
                 color = Color.White,
-                startAngle = startAngle,
-                sweepAngle = sweep,
-                useCenter = false,
-                topLeft = arcRect.topLeft,
-                size = arcRect.size,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Normal
             )
-            val theta = Math.toRadians((startAngle + sweep).toDouble())
-            val cosTheta = cos(theta).toFloat()
-            val sinTheta = sin(theta).toFloat()
-            val tipX = center.x + radius * cosTheta
-            val tipY = center.y + radius * sinTheta
-            val direction = if (forward) 1f else -1f
-            val tangentX = -sinTheta * direction
-            val tangentY = cosTheta * direction
-            val arrowLength = 4.dp.toPx()
-            val arrowWidth = 3.2.dp.toPx()
-            val path =
-                Path().apply {
-                    moveTo(tipX + tangentX * arrowLength, tipY + tangentY * arrowLength)
-                    lineTo(tipX - cosTheta * arrowWidth, tipY - sinTheta * arrowWidth)
-                    lineTo(tipX + cosTheta * arrowWidth, tipY + sinTheta * arrowWidth)
-                    close()
-                }
-            drawPath(path, color = Color.White)
         }
-        Text(
-            seconds.toString(),
-            color = Color.White,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Normal
-        )
     }
 }
 

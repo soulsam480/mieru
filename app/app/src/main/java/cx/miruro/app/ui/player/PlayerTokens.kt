@@ -53,6 +53,8 @@ internal object PlayerDimens {
     val TouchTarget = 44.dp
     val ActionRowHeight = 48.dp
     val SeekTouchHeight = 48.dp
+    val SeekSkipRing = 44.dp
+    val SeekSkipTouchTarget = 48.dp
     val ChipLaneBottomLandscape = 130.dp
 }
 
