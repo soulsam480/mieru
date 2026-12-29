@@ -4,10 +4,10 @@ import cx.miruro.app.data.SkipTime
 import cx.miruro.app.ui.player.PlayerSheet
 import cx.miruro.app.ui.player.SEEK_STEP_MILLIS
 import cx.miruro.app.ui.player.SEEK_STEP_SECONDS
-import cx.miruro.app.ui.player.backdropOverlayAlpha
 import cx.miruro.app.ui.player.brightnessForFraction
 import cx.miruro.app.ui.player.brightnessFraction
 import cx.miruro.app.ui.player.brightnessFractionForY
+import cx.miruro.app.ui.player.brightnessFromSystemLevel
 import cx.miruro.app.ui.player.formatPlaybackTime
 import cx.miruro.app.ui.player.formatRemainingTime
 import cx.miruro.app.ui.player.playerLoadingLabel
@@ -130,13 +130,13 @@ class PlayerUiHelpersTest {
     }
 
     @Test
-    fun chrome_auto_hides_only_when_playing_without_sheet_or_scrub() {
+    fun chrome_auto_hides_only_when_playing_without_sheet_or_interaction() {
         assertTrue(
             shouldAutoHideChrome(
                 visible = true,
                 playing = true,
                 openSheet = PlayerSheet.None,
-                scrubbing = false
+                interactionActive = false
             )
         )
         assertFalse(
@@ -144,7 +144,7 @@ class PlayerUiHelpersTest {
                 visible = true,
                 playing = true,
                 openSheet = PlayerSheet.None,
-                scrubbing = true
+                interactionActive = true
             )
         )
         assertFalse(
@@ -152,7 +152,7 @@ class PlayerUiHelpersTest {
                 visible = true,
                 playing = false,
                 openSheet = PlayerSheet.None,
-                scrubbing = false
+                interactionActive = false
             )
         )
         assertFalse(
@@ -160,7 +160,7 @@ class PlayerUiHelpersTest {
                 visible = false,
                 playing = true,
                 openSheet = PlayerSheet.None,
-                scrubbing = false
+                interactionActive = false
             )
         )
         assertFalse(
@@ -168,16 +168,9 @@ class PlayerUiHelpersTest {
                 visible = true,
                 playing = true,
                 openSheet = PlayerSheet.Sources,
-                scrubbing = false
+                interactionActive = false
             )
         )
-    }
-
-    @Test
-    fun backdrop_darkens_more_when_blur_is_unavailable() {
-        assertEquals(0.72f, backdropOverlayAlpha(blurSupported = true), 0.0001f)
-        assertEquals(0.88f, backdropOverlayAlpha(blurSupported = false), 0.0001f)
-        assertTrue(backdropOverlayAlpha(false) > backdropOverlayAlpha(true))
     }
 
     @Test
@@ -214,5 +207,13 @@ class PlayerUiHelpersTest {
         assertEquals(0.5f, brightnessFractionForY(y = 50f, height = 100f, insetPx = 4f), 0.0001f)
         assertEquals(1f, brightnessFractionForY(y = 0f, height = 100f, insetPx = 4f), 0.0001f)
         assertEquals(0f, brightnessFractionForY(y = 200f, height = 100f, insetPx = 4f), 0.0001f)
+    }
+
+    @Test
+    fun system_brightness_level_normalizes_to_the_rail_range() {
+        assertEquals(0.02f, brightnessFromSystemLevel(0), 0.0001f)
+        assertEquals(1f, brightnessFromSystemLevel(255), 0.0001f)
+        assertEquals(1f, brightnessFromSystemLevel(999), 0.0001f)
+        assertEquals(0.5f, brightnessFromSystemLevel(128), 0.01f)
     }
 }

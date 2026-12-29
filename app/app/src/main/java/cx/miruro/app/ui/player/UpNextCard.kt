@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
@@ -47,112 +48,177 @@ internal fun UpNextCard(
     compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val fraction = upNextCountdownFraction(secondsLeft)
-    val cardPadding = if (compact) 10.dp else 14.dp
-    val rowSpacing = if (compact) 8.dp else 12.dp
-    val sectionSpacing = if (compact) 8.dp else 12.dp
-    val artworkWidth = if (compact) 72.dp else 96.dp
-    val artworkHeight = if (compact) 40.dp else 54.dp
+    val targetLabel = upNextTargetLabel(nextLabel, nextEpisode)
     Box(
         modifier = modifier
-            .widthIn(max = 340.dp)
+            .widthIn(max = if (compact) 420.dp else 340.dp)
             .clip(PlayerTokens.PanelShape)
             .background(PlayerTokens.PanelSurface)
-            .padding(cardPadding)
+            .padding(if (compact) 10.dp else 14.dp)
     ) {
-        Column {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(rowSpacing),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = artworkWidth, height = artworkHeight)
-                        .clip(RoundedCornerShape(if (compact) 10.dp else 12.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
+        if (compact) {
+            Column {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (artworkUrl != null) {
-                        AsyncImage(
-                            model = artworkUrl,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        "UP NEXT",
-                        color = PlayerTokens.IconSecondary,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.2.sp
+                    UpNextArtwork(
+                        artworkUrl = artworkUrl,
+                        width = 64.dp,
+                        height = 36.dp,
+                        corner = 8.dp
                     )
-                    Text(
-                        upNextCountdownLabel(secondsLeft),
-                        color = Color.White,
-                        style =
-                            if (compact) {
-                                MaterialTheme.typography.titleSmall
-                            } else {
-                                MaterialTheme.typography.titleMedium
-                            },
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val targetLabel = upNextTargetLabel(nextLabel, nextEpisode)
-                    if (targetLabel != null) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        UpNextEyebrow()
                         Text(
-                            "$targetLabel · starts on its own",
-                            color = PlayerTokens.IconSecondary,
-                            style = MaterialTheme.typography.labelSmall,
+                            upNextCountdownLabel(secondsLeft),
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (targetLabel != null) {
+                            UpNextTarget(targetLabel)
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PlayerFlatButton(
+                            label = "Play now",
+                            onClick = onPlayNow,
+                            color = PlayerTokens.Accent
+                        )
+                        PlayerFlatButton(
+                            label = "Cancel",
+                            onClick = onCancel,
+                            color = PlayerTokens.IconSecondary
+                        )
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                UpNextCountdownBar(secondsLeft)
             }
-            Spacer(Modifier.height(sectionSpacing))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(PlayerTokens.PillShape)
-                    .background(Color.White.copy(alpha = 0.16f))
-                    .semantics {
-                        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+        } else {
+            Column {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UpNextArtwork(
+                        artworkUrl = artworkUrl,
+                        width = 96.dp,
+                        height = 54.dp,
+                        corner = 12.dp
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        UpNextEyebrow()
+                        Text(
+                            upNextCountdownLabel(secondsLeft),
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (targetLabel != null) {
+                            UpNextTarget(targetLabel)
+                        }
                     }
-            ) {
-                if (fraction > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .fillMaxHeight()
-                            .background(PlayerTokens.Accent)
+                }
+                Spacer(Modifier.height(12.dp))
+                UpNextCountdownBar(secondsLeft)
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PlayerFlatButton(
+                        label = "Play now",
+                        onClick = onPlayNow,
+                        color = PlayerTokens.Accent
+                    )
+                    PlayerFlatButton(
+                        label = "Cancel",
+                        onClick = onCancel,
+                        color = PlayerTokens.IconSecondary
                     )
                 }
             }
-            Spacer(Modifier.height(sectionSpacing))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                PlayerFlatButton(
-                    label = "Play now",
-                    onClick = onPlayNow,
-                    color = PlayerTokens.Accent
-                )
-                PlayerFlatButton(
-                    label = "Cancel",
-                    onClick = onCancel,
-                    color = PlayerTokens.IconSecondary
-                )
+        }
+    }
+}
+
+@Composable
+private fun UpNextArtwork(artworkUrl: String?, width: Dp, height: Dp, corner: Dp) {
+    Box(
+        modifier = Modifier
+            .size(width = width, height = height)
+            .clip(RoundedCornerShape(corner))
+            .background(Color.White.copy(alpha = 0.08f))
+    ) {
+        if (artworkUrl != null) {
+            AsyncImage(
+                model = artworkUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpNextEyebrow() {
+    Text(
+        "UP NEXT",
+        color = PlayerTokens.IconSecondary,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 1.2.sp
+    )
+}
+
+@Composable
+private fun UpNextTarget(targetLabel: String) {
+    Text(
+        "$targetLabel · starts on its own",
+        color = PlayerTokens.IconSecondary,
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun UpNextCountdownBar(secondsLeft: Int) {
+    val fraction = upNextCountdownFraction(secondsLeft)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(4.dp)
+            .clip(PlayerTokens.PillShape)
+            .background(Color.White.copy(alpha = 0.16f))
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
             }
+    ) {
+        if (fraction > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .background(PlayerTokens.Accent)
+            )
         }
     }
 }

@@ -2,6 +2,7 @@ package cx.miruro.app.ui.player
 
 import android.content.Context
 import android.media.AudioManager
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -67,6 +68,10 @@ internal fun brightnessFractionForY(y: Float, height: Float, insetPx: Float): Fl
     return (1f - (y - insetPx) / trackHeight).coerceIn(0f, 1f)
 }
 
+/** Normalises the system 0..255 screen brightness setting to the per-window 0..1 range. */
+internal fun brightnessFromSystemLevel(level: Int): Float =
+    (level.coerceIn(0, 255) / 255f).coerceIn(MIN_BRIGHTNESS, 1f)
+
 /**
  * Netflix-style screen gestures: drag up/down on the left third for brightness, on the right
  * third for volume. Brightness is per-window (it never touches the system setting).
@@ -76,13 +81,25 @@ internal class GestureController(context: Context) {
 
     private val activity = context.findActivity()
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val windowBrightnessOverride =
+        activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f }
+    private val systemBrightness =
+        runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+        }
+            .getOrNull()
+            ?.let(::brightnessFromSystemLevel)
 
     var hud by mutableStateOf<GestureHud?>(null)
         private set
     var seekFeedback by mutableStateOf<SeekFeedback?>(null)
         private set
     var brightness by mutableFloatStateOf(
-        activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: DEFAULT_BRIGHTNESS
+        windowBrightnessOverride ?: systemBrightness ?: DEFAULT_BRIGHTNESS
+    )
+        private set
+    var brightnessKnown by mutableStateOf(
+        windowBrightnessOverride != null || systemBrightness != null
     )
         private set
 
@@ -123,11 +140,15 @@ internal class GestureController(context: Context) {
 
     /** Give the brightness back to the system. Leaving our override in place dims the whole app. */
     fun releaseBrightness() {
-        val window = activity?.window ?: return
-        window.attributes =
-            window.attributes.apply {
-                screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            }
+        activity?.window?.let { window ->
+            window.attributes =
+                window.attributes.apply {
+                    screenBrightness =
+                        android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+        }
+        brightness = systemBrightness ?: DEFAULT_BRIGHTNESS
+        brightnessKnown = systemBrightness != null
     }
 
     /** Applies the same per-window brightness as the left-third drag from the visible rail. */
@@ -141,6 +162,7 @@ internal class GestureController(context: Context) {
 
     private fun applyBrightness(value: Float) {
         brightness = value.coerceIn(MIN_BRIGHTNESS, 1f)
+        brightnessKnown = true
         activity?.window?.let { window ->
             window.attributes =
                 window.attributes.apply { screenBrightness = brightness }

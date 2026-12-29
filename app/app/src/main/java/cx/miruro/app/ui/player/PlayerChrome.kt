@@ -10,13 +10,15 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -69,13 +71,13 @@ internal enum class PlayerSheet {
     Speed
 }
 
-/** Chrome auto-hides only while playing, with no sheet open and no active seek scrub. */
+/** Chrome auto-hides only while playing, with no sheet open and no active chrome interaction. */
 internal fun shouldAutoHideChrome(
     visible: Boolean,
     playing: Boolean,
     openSheet: PlayerSheet,
-    scrubbing: Boolean
-): Boolean = visible && playing && openSheet == PlayerSheet.None && !scrubbing
+    interactionActive: Boolean
+): Boolean = visible && playing && openSheet == PlayerSheet.None && !interactionActive
 
 /** Transient chrome state: visibility, which sheet is open, chosen tracks. */
 @Stable
@@ -84,7 +86,7 @@ internal class PlayerChromeState(
 ) {
     var visible by mutableStateOf(true)
     var openSheet by mutableStateOf(PlayerSheet.None)
-    var scrubbing by mutableStateOf(false)
+    var interactionActive by mutableStateOf(false)
     var subtitleLanguage by mutableStateOf<String?>(preferredSubtitleLanguage)
 
     /**
@@ -134,7 +136,11 @@ internal fun PlayerTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                    )
+                )
                 .padding(start = startPadding, end = endPadding, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compactBar) 2.dp else 4.dp)
@@ -213,14 +219,20 @@ internal fun PlayerTopBar(
 internal fun PlayerLeftRail(
     includeBack: Boolean,
     brightness: Float,
+    showFill: Boolean,
     onBack: () -> Unit,
     onBrightnessChange: (Float) -> Unit,
+    onInteractionChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                )
+            )
             .width(PlayerDimens.LeftRailWidth)
-            .windowInsetsPadding(WindowInsets.statusBars)
             .padding(top = if (includeBack) 8.dp else 64.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -241,7 +253,9 @@ internal fun PlayerLeftRail(
         Spacer(Modifier.height(4.dp))
         PlayerBrightnessRail(
             brightness = brightness,
+            showFill = showFill,
             onBrightnessChange = onBrightnessChange,
+            onInteractionChanged = onInteractionChanged,
             modifier = Modifier.height(PlayerDimens.BrightnessRailHeight)
         )
     }

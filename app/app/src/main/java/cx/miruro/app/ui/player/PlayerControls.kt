@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
@@ -137,7 +138,8 @@ internal fun PlayerFlatAction(
             color = PlayerTokens.IconPrimary,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -163,7 +165,8 @@ internal fun PlayerFlatButton(
             color = color,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -320,17 +323,25 @@ internal fun PlayerCenterCluster(
 @Composable
 internal fun PlayerBrightnessRail(
     brightness: Float,
+    showFill: Boolean = true,
     onBrightnessChange: (Float) -> Unit,
+    onInteractionChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val fraction = brightnessFraction(brightness)
+    val fraction = if (showFill) brightnessFraction(brightness) else 0f
     val report = rememberUpdatedState(onBrightnessChange)
+    val reportInteraction = rememberUpdatedState(onInteractionChanged)
     Box(
         modifier = modifier
             .width(48.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = "Brightness"
-                stateDescription = "${(fraction * 100f).roundToInt()}%"
+                stateDescription =
+                    if (showFill) {
+                        "${(fraction * 100f).roundToInt()}%"
+                    } else {
+                        "Not set"
+                    }
                 progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
                 setProgress { target ->
                     report.value(target.coerceIn(0f, 1f))
@@ -342,25 +353,30 @@ internal fun PlayerBrightnessRail(
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     down.consume()
-                    report.value(
-                        brightnessFractionForY(
-                            y = down.position.y,
-                            height = size.height.toFloat(),
-                            insetPx = insetPx
-                        )
-                    )
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        change.consume()
-                        if (!change.pressed) break
+                    reportInteraction.value(true)
+                    try {
                         report.value(
                             brightnessFractionForY(
-                                y = change.position.y,
+                                y = down.position.y,
                                 height = size.height.toFloat(),
                                 insetPx = insetPx
                             )
                         )
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            change.consume()
+                            if (!change.pressed) break
+                            report.value(
+                                brightnessFractionForY(
+                                    y = change.position.y,
+                                    height = size.height.toFloat(),
+                                    insetPx = insetPx
+                                )
+                            )
+                        }
+                    } finally {
+                        reportInteraction.value(false)
                     }
                 }
             }

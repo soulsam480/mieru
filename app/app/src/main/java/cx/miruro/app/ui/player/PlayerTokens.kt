@@ -41,9 +41,9 @@ internal object PlayerTokens {
     )
     val VideoGradient = Brush.horizontalGradient(
         listOf(
-            Color.Black.copy(alpha = 0.74f),
-            Color.Black.copy(alpha = 0.32f),
-            Color.Black.copy(alpha = 0.18f)
+            Color.Black.copy(alpha = 0.72f),
+            Color.Black.copy(alpha = 0.26f),
+            Color.Black.copy(alpha = 0.12f)
         )
     )
 }
@@ -58,15 +58,12 @@ internal object PlayerDimens {
     val ActionRowHeight = 48.dp
     val SeekTouchHeight = 48.dp
     val ChipLaneBottom = 136.dp
+    val ChipLaneBottomLandscape = 130.dp
     val LeftRailWidth = 56.dp
     val BrightnessRailHeight = 112.dp
 }
 
 private const val COMPACT_TOP_BAR_WIDTH_DP = 400f
 
-/** Narrow portrait screens drop the caption and let the title use two lines. */
+/** Narrow widths compact both the top bar and the bottom flat action row. */
 internal fun topBarIsCompact(widthDp: Float): Boolean = widthDp < COMPACT_TOP_BAR_WIDTH_DP
-
-/** On API 26-30 blur is unavailable, so darken a sharp artwork backdrop more. */
-internal fun backdropOverlayAlpha(blurSupported: Boolean): Float =
-    if (blurSupported) 0.72f else 0.88f

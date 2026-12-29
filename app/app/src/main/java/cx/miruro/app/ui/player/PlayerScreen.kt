@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -314,15 +315,20 @@ fun PlayerScreen(
             }
     }
 
-    LaunchedEffect(chrome.visible, controller.isPlaying, chrome.openSheet, chrome.scrubbing) {
-        // A sheet or an active seek scrub is a control the viewer is using: the bar behind it must
-        // still be there when they finish, and auto-hide starts over once they release.
+    LaunchedEffect(
+        chrome.visible,
+        controller.isPlaying,
+        chrome.openSheet,
+        chrome.interactionActive
+    ) {
+        // A sheet or an active chrome control (seek scrub, brightness drag) holds the bar open;
+        // auto-hide starts over once the interaction ends.
         if (
             shouldAutoHideChrome(
                 visible = chrome.visible,
                 playing = controller.isPlaying,
                 openSheet = chrome.openSheet,
-                scrubbing = chrome.scrubbing
+                interactionActive = chrome.interactionActive
             )
         ) {
             delay(CHROME_TIMEOUT_MILLIS)
@@ -331,7 +337,7 @@ fun PlayerScreen(
                     visible = chrome.visible,
                     playing = controller.isPlaying,
                     openSheet = chrome.openSheet,
-                    scrubbing = chrome.scrubbing
+                    interactionActive = chrome.interactionActive
                 )
             ) {
                 chrome.visible = false
@@ -436,6 +442,12 @@ fun PlayerScreen(
             hasStream = state.stream != null,
             buffering = controller.isBuffering
         )
+    val reportChromeInteraction: (Boolean) -> Unit = { active ->
+        chrome.interactionActive = active
+        if (active) chrome.visible = true
+    }
+    val chipLaneBottom =
+        if (isLandscape) PlayerDimens.ChipLaneBottomLandscape else PlayerDimens.ChipLaneBottom
 
     Box(
         modifier = Modifier
@@ -470,7 +482,12 @@ fun PlayerScreen(
             enter = fadeIn(tween(CHROME_ANIMATION_MILLIS)),
             exit = fadeOut(tween(CHROME_ANIMATION_MILLIS))
         ) {
-            Box(Modifier.fillMaxSize().background(PlayerTokens.VideoGradient))
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .alpha(if (controller.isPlaying) 1f else 0.5f)
+                    .background(PlayerTokens.VideoGradient)
+            )
         }
 
         // The center transport shows the spinner while chrome is visible; otherwise the loading
@@ -485,24 +502,6 @@ fun PlayerScreen(
                     } else {
                         Modifier.align(Alignment.Center)
                     }
-            )
-        }
-
-        AnimatedVisibility(
-            visible = showChrome,
-            enter =
-                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
-                    slideInHorizontally(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
-            exit =
-                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
-                    slideOutHorizontally(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
-            modifier = Modifier.align(Alignment.TopStart)
-        ) {
-            PlayerLeftRail(
-                includeBack = isLandscape,
-                brightness = gestures.brightness,
-                onBack = onBack,
-                onBrightnessChange = gestures::setBrightnessFraction
             )
         }
 
@@ -555,6 +554,27 @@ fun PlayerScreen(
             )
         }
 
+        // Drawn after the top bar so its scrim never dims the Back chevron or brightness rail.
+        AnimatedVisibility(
+            visible = showChrome,
+            enter =
+                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideInHorizontally(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
+            exit =
+                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideOutHorizontally(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
+            modifier = Modifier.align(Alignment.TopStart)
+        ) {
+            PlayerLeftRail(
+                includeBack = isLandscape,
+                brightness = gestures.brightness,
+                showFill = gestures.brightnessKnown,
+                onBack = onBack,
+                onBrightnessChange = gestures::setBrightnessFraction,
+                onInteractionChanged = reportChromeInteraction
+            )
+        }
+
         AnimatedVisibility(
             visible = showChrome,
             enter =
@@ -598,10 +618,7 @@ fun PlayerScreen(
                         state.unavailableSources.isNotEmpty(),
                 skipTimes = state.skipTimes,
                 landscape = isLandscape,
-                onScrubbingChanged = { scrubbing ->
-                    chrome.scrubbing = scrubbing
-                    if (scrubbing) chrome.visible = true
-                },
+                onScrubbingChanged = reportChromeInteraction,
                 onOpenSheet = { chrome.openSheet = it }
             )
         }
@@ -641,7 +658,7 @@ fun PlayerScreen(
             val countdown = state.upNextSeconds
             if (isLandscape && countdown != null) {
                 Row(
-                    modifier = Modifier.padding(end = 16.dp, bottom = PlayerDimens.ChipLaneBottom),
+                    modifier = Modifier.padding(end = 16.dp, bottom = chipLaneBottom),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -674,7 +691,7 @@ fun PlayerScreen(
                 }
             } else {
                 Column(
-                    modifier = Modifier.padding(end = 16.dp, bottom = PlayerDimens.ChipLaneBottom),
+                    modifier = Modifier.padding(end = 16.dp, bottom = chipLaneBottom),
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
