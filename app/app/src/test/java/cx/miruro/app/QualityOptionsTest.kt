@@ -8,6 +8,7 @@ import cx.miruro.app.ui.player.QualityChoice
 import cx.miruro.app.ui.player.TrackCandidate
 import cx.miruro.app.ui.player.buildQualitySheet
 import cx.miruro.app.ui.player.qualitySourceIndex
+import cx.miruro.app.ui.player.qualitySwitchIndex
 import cx.miruro.app.ui.player.shouldResetQualityChoice
 import cx.miruro.app.ui.player.videoLabel
 import org.junit.Assert.assertEquals
@@ -240,6 +241,74 @@ class QualityOptionsTest {
             )
         assertEquals("1080p", afterPick.actionLabel)
         assertTrue(afterPick.options.single { it.selected }.selected)
+    }
+
+    @Test
+    fun auto_labelled_quality_entries_do_not_create_duplicate_auto_rows() {
+        val qualities =
+            listOf(
+                StreamQuality("Auto", url = "https://cdn.example/master.m3u8"),
+                StreamQuality("Auto HLS", url = "https://cdn.example/master.m3u8?auto=1"),
+                StreamQuality("auto-stream", url = "https://cdn.example/master.m3u8?auto=2"),
+                StreamQuality("720p", url = "https://cdn.example/720.m3u8", height = 720),
+                StreamQuality("486p", url = "https://cdn.example/486.m3u8", height = 486)
+            )
+        val master = stream("https://cdn.example/master.m3u8", qualities = qualities)
+        val options =
+            listOf(
+                option(master),
+                option(
+                    stream(
+                        "https://cdn.example/720.m3u8",
+                        provider = "Main 1 · Miami · 720p",
+                        quality = "720p",
+                        qualities = qualities
+                    )
+                ),
+                option(
+                    stream(
+                        "https://cdn.example/486.m3u8",
+                        provider = "Main 1 · Miami · 486p",
+                        quality = "486p",
+                        qualities = qualities
+                    )
+                )
+            )
+
+        val model =
+            buildQualitySheet(
+                tracks = emptyList(),
+                currentStream = master,
+                options = options,
+                selection = QualityChoice.Auto
+            )
+
+        assertTrue(model.showAuto)
+        assertTrue(model.autoSelected)
+        assertEquals(listOf("720p", "486p"), model.options.map { it.label })
+        assertEquals(
+            1,
+            (if (model.showAuto) 1 else 0) +
+                model.options.count { it.label.equals("Auto", ignoreCase = true) }
+        )
+        assertTrue(model.options.none { it.label.contains("auto", ignoreCase = true) })
+    }
+
+    @Test
+    fun picking_the_current_quality_or_stream_does_not_switch_sources() {
+        val master = stream("https://cdn.example/master.m3u8")
+        val current = stream("https://cdn.example/720.m3u8")
+        val options =
+            listOf(
+                option(master),
+                option(current),
+                option(stream("https://cdn.example/480.m3u8"))
+            )
+
+        assertNull(qualitySwitchIndex(options, 1, current, current.url))
+        assertNull(qualitySwitchIndex(options, 0, current, current.url))
+        assertEquals(0, qualitySwitchIndex(options, 1, current, master.url))
+        assertNull(qualitySwitchIndex(options, 1, current, "https://cdn.example/missing.m3u8"))
     }
 
     @Test

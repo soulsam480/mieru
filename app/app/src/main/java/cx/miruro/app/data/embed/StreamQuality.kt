@@ -67,6 +67,17 @@ internal fun qualityDisplayLabel(label: String, height: Int): String {
     return if (label.contains(tier, ignoreCase = true)) label else "$label · $tier"
 }
 
+/** True for an "Auto" / "Auto HLS" style label that represents adaptive playback, not a format. */
+internal fun isAutoQualityLabel(label: String): Boolean {
+    val text = label.trim()
+    if (text.isEmpty()) return false
+    val lower = text.lowercase()
+    return lower == "auto" ||
+        lower.startsWith("auto ") ||
+        lower.startsWith("auto-") ||
+        (parseResolution(text) == null && lower.contains("auto"))
+}
+
 /** Resolution labels whose URLs are available as options; blank URLs are HLS master variants. */
 internal fun availableResolutionLabels(
     qualities: List<StreamQuality>,
@@ -74,6 +85,7 @@ internal fun availableResolutionLabels(
 ): List<String> = qualities
     .filter { quality ->
         quality.label.isNotBlank() &&
+            !isAutoQualityLabel(quality.label) &&
             (quality.url.isBlank() || quality.url in availableUrls)
     }
     .map { it.label }

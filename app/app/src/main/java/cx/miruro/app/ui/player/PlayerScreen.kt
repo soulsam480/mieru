@@ -617,7 +617,7 @@ fun PlayerScreen(
         }
 
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            GestureHudOverlay(visibleGestureHud(gestures.hud, showChrome))
+            GestureHudOverlay(gestures.hud)
         }
 
         SeekFeedbackOverlay(
@@ -747,8 +747,8 @@ fun PlayerScreen(
             vm.select(index, controller.player.currentPosition)
         },
         onSelectQuality = { url ->
-            val index = qualitySourceIndex(state.options, url, state.stream)
-            if (index >= 0) vm.select(index, controller.player.currentPosition)
+            val index = qualitySwitchIndex(state.options, state.selected, state.stream, url)
+            if (index != null) vm.select(index, controller.player.currentPosition)
         },
         style = subtitleStyle,
         onStyleChange = { updated ->

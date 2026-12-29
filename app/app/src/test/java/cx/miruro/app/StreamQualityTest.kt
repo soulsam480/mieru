@@ -414,6 +414,30 @@ class StreamQualityTest {
     }
 
     @Test
+    fun source_supporting_text_omits_auto_quality_entries() {
+        val masterUrl = "https://cdn.example/master.m3u8"
+        val source =
+            ResolvedEmbed(
+                url = masterUrl,
+                headers = emptyMap(),
+                provider = "Main 1 · Nova",
+                server = "Nova",
+                qualities =
+                    listOf(
+                        StreamQuality("Auto", url = masterUrl, height = 0),
+                        StreamQuality("Auto HLS", height = 0),
+                        StreamQuality("720p", height = 720),
+                        StreamQuality("486p", height = 486)
+                    )
+            ).asStream()
+
+        val supporting = sourceSupportingText(source, 0, setOf(masterUrl))
+
+        assertTrue(supporting.contains("720p / 486p"))
+        assertFalse(supporting.contains("Auto"))
+    }
+
+    @Test
     fun source_supporting_text_hides_dead_resolution_urls() {
         val healthyUrl = "https://cdn.example/1080.m3u8"
         val deadUrl = "https://cdn.example/720.m3u8"

@@ -5,6 +5,7 @@ import androidx.media3.common.Tracks
 import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.embed.StreamQuality
+import cx.miruro.app.data.embed.isAutoQualityLabel
 import cx.miruro.app.data.embed.normalizeProviderKey
 import cx.miruro.app.data.embed.normalizeServerKey
 import cx.miruro.app.data.embed.outerProviderLabel
@@ -57,7 +58,7 @@ internal data class QualitySheetModel(
     val masterUrl: String? = null
 )
 
-/** Resolution first, then bitrate, then label; unknown metadata sorts last. */
+/** Resolution label first, then the format label, then bitrate; null when none are known. */
 internal fun videoLabel(format: Format): String? {
     if (format.height > 0) return qualityLabel(format.height)
     format.label?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
@@ -141,6 +142,7 @@ internal fun buildQualitySheet(
                 ?: qualityLabel(quality.height).takeIf { it.isNotEmpty() }
                 ?: qualityBitrateLabel(quality.bitrate)
                 ?: return@forEach
+        if (isAutoQualityLabel(quality.label) || isAutoQualityLabel(label)) return@forEach
         val height =
             quality.height.takeIf { it > 0 } ?: parseResolution(label)?.second ?: 0
         val bitrate = quality.bitrate.takeIf { it > 0 } ?: 0
@@ -246,14 +248,20 @@ internal fun qualitySourceIndex(
 }
 
 /** True for an adaptive/master stream rather than one fixed discrete quality. */
-internal fun isMasterStream(stream: ResolvedStream): Boolean {
-    val quality = stream.quality.trim()
-    if (quality.isEmpty()) return true
-    val lower = quality.lowercase()
-    return lower == "auto" ||
-        lower.startsWith("auto ") ||
-        lower.startsWith("auto-") ||
-        (parseResolution(quality) == null && lower.contains("auto"))
+internal fun isMasterStream(stream: ResolvedStream): Boolean =
+    stream.quality.isBlank() || isAutoQualityLabel(stream.quality)
+
+/** Option index to switch to, or null when the URL is already the current playable stream. */
+internal fun qualitySwitchIndex(
+    options: List<StreamOption>,
+    selectedSource: Int,
+    current: ResolvedStream?,
+    url: String
+): Int? {
+    val index = qualitySourceIndex(options, url, current)
+    if (index < 0 || index == selectedSource) return null
+    if (!current?.url.isNullOrBlank() && current.url == options[index].stream.url) return null
+    return index
 }
 
 /** Only a source switch to another source loses a manual quality pick. */

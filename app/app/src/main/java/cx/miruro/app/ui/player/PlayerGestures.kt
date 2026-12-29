@@ -24,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,12 +52,6 @@ internal data class SeekFeedback(val seconds: Int)
 internal const val MIN_BRIGHTNESS = 0.02f
 private const val DEFAULT_BRIGHTNESS = 0.5f
 
-/**
- * The centered HUD is the only indicator for both brightness and volume gestures, so it shows
- * whether chrome is visible or hidden.
- */
-internal fun visibleGestureHud(hud: GestureHud?, chromeVisible: Boolean): GestureHud? = hud
-
 /** Normalises the system 0..255 screen brightness setting to the per-window 0..1 range. */
 internal fun brightnessFromSystemLevel(level: Int): Float =
     (level.coerceIn(0, 255) / 255f).coerceIn(MIN_BRIGHTNESS, 1f)
@@ -85,10 +78,8 @@ internal class GestureController(context: Context) {
         private set
     var seekFeedback by mutableStateOf<SeekFeedback?>(null)
         private set
-    var brightness by mutableFloatStateOf(
+    private var brightness: Float =
         windowBrightnessOverride ?: systemBrightness ?: DEFAULT_BRIGHTNESS
-    )
-        private set
 
     private var dragEdge = DragEdge.None
 
