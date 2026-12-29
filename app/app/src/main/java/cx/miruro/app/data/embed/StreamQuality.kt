@@ -2,6 +2,7 @@ package cx.miruro.app.data.embed
 
 import cx.miruro.app.data.ResolvedStream
 import java.net.URI
+import java.util.Locale
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -28,7 +29,8 @@ data class StreamQuality(
 
 /** One `#EXT-X-STREAM-INF` rendition with its URI resolved against the master's URL. */
 data class HlsVariant(val url: String, val width: Int, val height: Int, val bandwidth: Int) {
-    val label: String get() = qualityLabel(height)
+    val label: String
+        get() = qualityLabel(height).ifBlank { qualityBitrateLabel(bandwidth).orEmpty() }
 
     fun toQuality(): StreamQuality =
         StreamQuality(label = label, width = width, height = height, bitrate = bandwidth)
@@ -45,6 +47,14 @@ internal fun qualityTier(height: Int): String? = when {
     height >= 1080 -> "Full HD"
     height >= 720 -> "HD"
     else -> null
+}
+
+/** Fallback quality text when a rendition carries a bitrate but no resolution. */
+internal fun qualityBitrateLabel(bitrate: Int): String? = when {
+    bitrate <= 0 -> null
+    bitrate >= 1_000_000 -> String.format(Locale.US, "%.1f Mbps", bitrate / 1_000_000.0)
+    bitrate >= 1_000 -> "${bitrate / 1_000} kbps"
+    else -> "$bitrate bps"
 }
 
 internal fun qualityDisplay(label: String, height: Int = 0): String {
@@ -159,8 +169,8 @@ internal fun parseHlsVariants(playlist: String, baseUrl: String): List<HlsVarian
 
 internal fun parseHlsQualities(playlist: String, baseUrl: String): List<StreamQuality> =
     parseHlsVariants(playlist, baseUrl)
-        .filter { it.height > 0 }
         .map { it.toQuality() }
+        .filter { it.label.isNotBlank() }
 
 /** `EXT-X-STREAM-INF` attribute parsing: quoted values may contain commas. */
 internal fun parseHlsAttributes(raw: String): Map<String, String> {

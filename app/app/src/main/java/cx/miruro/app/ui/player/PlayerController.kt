@@ -261,7 +261,7 @@ internal class PlayerController(context: Context) {
         player.setPlaybackSpeed(selectedSpeed)
     }
 
-    fun useVideoGroup(group: Tracks.Group?) {
+    fun useVideoGroup(group: Tracks.Group?, trackIndex: Int = 0) {
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
@@ -269,7 +269,9 @@ internal class PlayerController(context: Context) {
                     if (group == null) {
                         clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                     } else {
-                        setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                        setOverrideForType(
+                            TrackSelectionOverride(group.mediaTrackGroup, trackIndex)
+                        )
                     }
                 }.build()
     }

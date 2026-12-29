@@ -343,24 +343,62 @@ class VidyProtocolTest {
     }
 
     @Test
-    fun master_playlist_response_maps_to_one_embed_with_cdn_referer() {
+    fun master_playlist_response_exposes_master_and_discrete_qualities_with_cdn_referer() {
         val payload =
             parseVidyPayload(resource("vidy_miami_a.plaintext.json"))!!
 
         val embeds = vidyEmbeds(miami, payload, "Main 1")
 
-        assertEquals(1, embeds.size)
-        val embed = embeds.single()
-        assertEquals(payload.playlist, embed.url)
-        assertEquals("Main 1 · Miami", embed.provider)
-        assertEquals("Miami", embed.server)
-        assertEquals("English", embed.language)
-        assertEquals("🇺🇸", embed.flag)
-        assertEquals(mapOf("Referer" to "https://www.vidy.st/"), embed.headers)
-        assertTrue(embed.quality.isEmpty())
-        assertTrue(embed.qualities.isEmpty())
-        val request = StreamHealthCheck().request(embed.url, embed.headers)
+        assertEquals(5, embeds.size)
+        val master = embeds.first()
+        assertEquals(payload.playlist, master.url)
+        assertEquals("Main 1 · Miami", master.provider)
+        assertEquals("Miami", master.server)
+        assertEquals("English", master.language)
+        assertEquals("🇺🇸", master.flag)
+        assertEquals(mapOf("Referer" to "https://www.vidy.st/"), master.headers)
+        assertTrue(master.quality.isEmpty())
+        assertEquals(listOf("1080p", "720p", "480p", "4K"), master.qualities.map { it.label })
+        assertEquals(payload.sources.map { it.url }, master.qualities.map { it.url })
+        assertEquals(listOf(1080, 720, 480, 2160), master.qualities.map { it.height })
+
+        val discrete = embeds.drop(1)
+        assertEquals(listOf("1080p", "720p", "480p", "4K"), discrete.map { it.quality })
+        assertEquals(payload.sources.map { it.url }, discrete.map { it.url })
+        assertEquals(
+            listOf(
+                "Main 1 · Miami · 1080p",
+                "Main 1 · Miami · 720p",
+                "Main 1 · Miami · 480p",
+                "Main 1 · Miami · 4K"
+            ),
+            discrete.map { it.provider }
+        )
+        assertTrue(
+            discrete.all {
+                it.server == "Miami" &&
+                    it.language == "English" &&
+                    it.flag == "🇺🇸" &&
+                    it.headers["Referer"] == "https://www.vidy.st/"
+            }
+        )
+        assertTrue(discrete.all { it.qualities == master.qualities })
+        val request = StreamHealthCheck().request(master.url, master.headers)
         assertEquals("https://www.vidy.st/", request.header("Referer"))
+    }
+
+    @Test
+    fun second_miami_fixture_keeps_its_own_playlist_and_quality_urls() {
+        val payload =
+            parseVidyPayload(resource("vidy_miami_b.plaintext.json"))!!
+
+        val embeds = vidyEmbeds(miami, payload, "Main 1")
+
+        assertEquals(5, embeds.size)
+        assertEquals(payload.playlist, embeds.first().url)
+        assertEquals(payload.sources.map { it.url }, embeds.first().qualities.map { it.url })
+        assertEquals(payload.sources.map { it.url }, embeds.drop(1).map { it.url })
+        assertEquals(listOf("1080p", "720p", "480p", "4K"), embeds.drop(1).map { it.quality })
     }
 
     @Test
@@ -512,11 +550,11 @@ class VidyProtocolTest {
             )
 
         assertTrue(result.isNotEmpty())
+        assertEquals(5, result.size)
         assertTrue(result.all { it.provider.startsWith("Main 1 · Miami") })
-        assertEquals(
-            parseVidyPayload(plainA)!!.playlist,
-            result.first().url
-        )
+        val payloadA = parseVidyPayload(plainA)!!
+        assertEquals(payloadA.playlist, result.first().url)
+        assertEquals(payloadA.sources.map { it.url }, result.drop(1).map { it.url })
         val metadataRequest = requests.single { it.first.host == "db.wecollege.net" }
         assertEquals("https://www.vidy.st/", metadataRequest.second["Referer"])
         assertEquals("en-US,en;q=0.9", metadataRequest.second["Accept-Language"])
@@ -589,9 +627,20 @@ class VidyProtocolTest {
                 now = { 0L }
             )
 
-        assertEquals(listOf("Main 1 · Miami", "Main 1 · Boise"), result.map { it.provider })
+        val qualityLabels = listOf("1080p", "720p", "480p", "4K")
+        assertEquals(
+            listOf("Main 1 · Miami") +
+                qualityLabels.map { "Main 1 · Miami · $it" } +
+                listOf("Main 1 · Boise") +
+                qualityLabels.map { "Main 1 · Boise · $it" },
+            result.map { it.provider }
+        )
         assertEquals(plainB.playlist, result.first().url)
-        assertEquals(plainA.playlist, result.last().url)
+        assertEquals(plainB.sources.map { it.url }, result.drop(1).take(4).map { it.url })
+        assertEquals(
+            plainA.playlist,
+            result.first { it.provider == "Main 1 · Boise" }.url
+        )
         assertEquals(2, seedCalls.get())
         assertEquals(
             listOf(seedA, seedB),

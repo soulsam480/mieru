@@ -53,9 +53,6 @@ import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.SkipTime
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.SubtitleStyle
-import cx.miruro.app.data.embed.qualityDisplayLabel
-import cx.miruro.app.data.embed.qualityLabel
-import cx.miruro.app.data.embed.qualityTier
 import cx.miruro.app.data.embed.sourceSupportingText
 import cx.miruro.app.data.embed.unavailableSourceRowLabel
 import cx.miruro.app.data.subtitles.SubtitleLanguages
@@ -96,7 +93,7 @@ internal class PlayerChromeState(
      */
     var selectedText by mutableStateOf<Pair<String, Int>?>(null)
     var selectedAudio by mutableStateOf<Pair<String, Int>?>(null)
-    var qualityLabel by mutableStateOf<String?>(null)
+    var qualityChoice by mutableStateOf<QualityChoice>(QualityChoice.Auto)
 }
 
 @Composable
@@ -265,6 +262,7 @@ internal fun PlayerLeftRail(
 internal fun PlayerBottomBar(
     controller: PlayerController,
     chrome: PlayerChromeState,
+    qualityActionLabel: String,
     hasSources: Boolean,
     skipTimes: List<SkipTime>,
     landscape: Boolean,
@@ -346,8 +344,8 @@ internal fun PlayerBottomBar(
                     )
                     PlayerFlatAction(
                         icon = PlayerIcons.Quality,
-                        label = chrome.qualityLabel ?: "Auto",
-                        contentDescription = "Quality: ${chrome.qualityLabel ?: "Auto"}",
+                        label = qualityActionLabel,
+                        contentDescription = "Quality: $qualityActionLabel",
                         onClick = { onOpenSheet(PlayerSheet.Quality) },
                         compact = compactActions
                     )
@@ -567,57 +565,62 @@ internal fun PlayerSheets(
                 }
 
                 PlayerSheet.Quality -> SheetContent("Quality") {
-                    SheetRow(
-                        label = "Auto",
-                        supporting = "Adapts to your connection",
-                        selected = chrome.qualityLabel == null,
-                        onClick = {
-                            chrome.qualityLabel = null
-                            controller.useVideoGroup(null)
-                            dismiss()
-                        }
-                    )
-                    val availableUrls = options.mapTo(HashSet()) { it.stream.url }
-                    val serverQualities = currentStream?.qualities.orEmpty().filter {
-                        it.url.isNotBlank() && it.url in availableUrls
-                    }
-                    if (serverQualities.isNotEmpty()) {
-                        val selectedUrl = options.getOrNull(selectedSource)?.stream?.url
-                        SectionLabel("Server resolutions")
-                        serverQualities.forEach { quality ->
-                            SheetRow(
-                                label = qualityDisplayLabel(quality.label, quality.height),
-                                selected = selectedUrl == quality.url,
-                                onClick = {
-                                    chrome.qualityLabel = null
-                                    controller.useVideoGroup(null)
-                                    onSelectQuality(quality.url)
-                                    dismiss()
-                                }
-                            )
-                        }
-                    }
-                    controller.videoGroups.forEach { group ->
-                        val format = group.getTrackFormat(0)
-                        val label = videoLabel(format)
-                        val supporting =
-                            listOfNotNull(
-                                format.height
-                                    .takeIf { it > 0 }
-                                    ?.let { qualityTier(it) },
-                                format.bitrate
-                                    .takeIf { it > 0 }
-                                    ?.let { "${it / 1000} kbps" }
-                            )
-                                .joinToString(" · ")
-                                .takeIf { it.isNotBlank() }
+                    val model =
+                        qualitySheetModel(
+                            groups = controller.videoGroups,
+                            currentStream = currentStream,
+                            options = options,
+                            selection = chrome.qualityChoice
+                        )
+                    if (model.showAuto) {
                         SheetRow(
-                            label = label,
-                            supporting = supporting,
-                            selected = chrome.qualityLabel == label,
+                            label = "Auto",
+                            supporting = "Adapts to your connection",
+                            selected = model.autoSelected,
                             onClick = {
-                                chrome.qualityLabel = label
-                                controller.useVideoGroup(group)
+                                chrome.qualityChoice = QualityChoice.Auto
+                                controller.useVideoGroup(null)
+                                model.masterUrl
+                                    ?.takeIf { it != currentStream?.url }
+                                    ?.let(onSelectQuality)
+                                dismiss()
+                            }
+                        )
+                    }
+                    model.options.forEach { option ->
+                        SheetRow(
+                            label = option.displayLabel,
+                            supporting = option.supporting,
+                            selected = option.selected,
+                            onClick = {
+                                val target = option.track
+                                val group =
+                                    target?.let { track ->
+                                        controller.videoGroups.firstOrNull {
+                                            it.mediaTrackGroup.id == track.groupId
+                                        }
+                                    }
+                                when {
+                                    target != null &&
+                                        group != null &&
+                                        target.trackIndex in 0 until group.length -> {
+                                        chrome.qualityChoice =
+                                            QualityChoice.Track(
+                                                groupId = target.groupId,
+                                                trackIndex = target.trackIndex,
+                                                label = option.label,
+                                                height = option.height
+                                            )
+                                        controller.useVideoGroup(group, target.trackIndex)
+                                    }
+
+                                    !option.url.isNullOrBlank() -> {
+                                        chrome.qualityChoice =
+                                            QualityChoice.Url(option.url, option.label)
+                                        controller.useVideoGroup(null)
+                                        onSelectQuality(option.url)
+                                    }
+                                }
                                 dismiss()
                             }
                         )
@@ -720,9 +723,6 @@ internal fun audioLabel(language: String?, label: String?): String =
 
 /** Readable name for two- and three-letter codes; null when the code is unknown. */
 internal fun languageName(code: String?): String? = SubtitleLanguages.displayName(code)
-
-private fun videoLabel(format: Format): String =
-    format.height.takeIf { it > 0 }?.let { qualityLabel(it) } ?: format.label ?: "Track"
 
 @Composable
 private fun SectionLabel(text: String) {

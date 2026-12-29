@@ -179,8 +179,15 @@ fun PlayerScreen(
         openedSource = streamKey
         openedRevision = state.reopenRevision
         openedSubtitles = stream.subtitles
-        if (switchPlan.resetQuality) {
-            chrome.qualityLabel = null
+        if (
+            shouldResetQualityChoice(
+                newEpisode = newEpisode,
+                sourceSwitched = switchPlan.resetQuality,
+                newStreamUrl = stream.url,
+                choice = chrome.qualityChoice
+            )
+        ) {
+            chrome.qualityChoice = QualityChoice.Auto
             controller.useVideoGroup(null)
         }
         val restore =
@@ -450,6 +457,14 @@ fun PlayerScreen(
     }
     val chipLaneBottom =
         if (isLandscape) PlayerDimens.ChipLaneBottomLandscape else PlayerDimens.ChipLaneBottom
+    val qualityActionLabel =
+        qualitySheetModel(
+            groups = controller.videoGroups,
+            currentStream = state.stream,
+            options = state.options,
+            selection = chrome.qualityChoice
+        )
+            .actionLabel
 
     Box(
         modifier = Modifier
@@ -615,6 +630,7 @@ fun PlayerScreen(
             PlayerBottomBar(
                 controller = controller,
                 chrome = chrome,
+                qualityActionLabel = qualityActionLabel,
                 hasSources =
                     state.options.size > 1 ||
                         state.pendingSources.isNotEmpty() ||
@@ -764,7 +780,7 @@ fun PlayerScreen(
             vm.select(index, controller.player.currentPosition)
         },
         onSelectQuality = { url ->
-            val index = state.options.indexOfFirst { it.stream.url == url }
+            val index = qualitySourceIndex(state.options, url, state.stream)
             if (index >= 0) vm.select(index, controller.player.currentPosition)
         },
         style = subtitleStyle,
