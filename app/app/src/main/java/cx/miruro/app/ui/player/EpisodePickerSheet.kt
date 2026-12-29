@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,10 +65,11 @@ private fun TvPickerContent(
     onRetry: () -> Unit,
     onSelectEpisode: (season: Int, episode: Int) -> Unit
 ) {
+    val maxHeight = sheetMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = MAX_PICKER_SHEET_HEIGHT),
+            .heightIn(max = maxHeight),
         contentPadding = PaddingValues(bottom = 28.dp)
     ) {
         item { PickerTitle("Episodes") }
@@ -123,10 +125,11 @@ private fun AnimePickerContent(
     onRetry: () -> Unit,
     onSelectEpisode: (season: Int, episode: Int) -> Unit
 ) {
+    val maxHeight = sheetMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
     LazyColumn(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = MAX_PICKER_SHEET_HEIGHT),
+            .heightIn(max = maxHeight),
         contentPadding = PaddingValues(bottom = 28.dp)
     ) {
         item { PickerTitle("Episodes") }
@@ -390,5 +393,3 @@ private fun PickerMessage(message: String) {
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
     )
 }
-
-private val MAX_PICKER_SHEET_HEIGHT = 520.dp

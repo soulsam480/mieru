@@ -35,6 +35,7 @@ import cx.miruro.app.ui.list.ListScreen
 import cx.miruro.app.ui.media.ResumeTarget
 import cx.miruro.app.ui.media.ShowDetailScreen
 import cx.miruro.app.ui.media.ShowsScreen
+import cx.miruro.app.ui.player.FullscreenEffect
 import cx.miruro.app.ui.player.PlayerScreen
 import cx.miruro.app.ui.settings.SettingsScreen
 
@@ -63,6 +64,11 @@ fun MiruroNavHost(app: MiruroApp) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
+    // Keyed on the route rather than the player destination so the window leaves landscape
+    // immediately when back or Info pops the player, before the NavHost crossfade finishes.
+    if (route == ROUTE_PLAYER || route == ROUTE_EMBED_PLAYER) {
+        FullscreenEffect()
+    }
     val showSections =
         route == ROUTE_ANIME || route == ROUTE_SHOWS_TV || route == ROUTE_SHOWS_MOVIE
     val selectedSection =

@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,25 +102,20 @@ internal fun PlayerTopBar(
     title: String,
     episode: Int,
     provider: String?,
-    isFullscreen: Boolean,
     onBack: () -> Unit,
     onPreviousEpisode: (() -> Unit)?,
     onNextEpisode: (() -> Unit)?,
-    onToggleFullscreen: () -> Unit,
     onOpenInfo: (() -> Unit)?,
     /** Overrides the "EP n" subtitle, for a stream with no episode list behind it. */
     caption: String? = null,
     /** TV reserves both episode slots, disabled when unavailable, so Info never shifts position. */
     showPreviousEpisode: Boolean = onPreviousEpisode != null,
-    showNextEpisode: Boolean = onNextEpisode != null,
-    landscape: Boolean = false
+    showNextEpisode: Boolean = onNextEpisode != null
 ) {
-    val scrimHeight =
-        if (landscape) PlayerDimens.TopScrimLandscape else PlayerDimens.TopScrimPortrait
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = scrimHeight)
+            .heightIn(min = PlayerDimens.TopScrimLandscape)
             .background(PlayerTokens.ScrimTop)
     ) {
         val compactBar = topBarIsCompact(maxWidth.value)
@@ -194,11 +190,6 @@ internal fun PlayerTopBar(
                         onClick = onNextEpisode ?: {}
                     )
                 }
-                PlayerFlatIconButton(
-                    icon = if (isFullscreen) PlayerIcons.FullscreenExit else PlayerIcons.Fullscreen,
-                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
-                    onClick = onToggleFullscreen
-                )
             }
         }
     }
@@ -212,20 +203,13 @@ internal fun PlayerBottomBar(
     hasSources: Boolean,
     showEpisodes: Boolean,
     skipTimes: List<SkipTime>,
-    landscape: Boolean,
     onScrubbingChanged: (Boolean) -> Unit,
     onOpenSheet: (PlayerSheet) -> Unit
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(
-                min = if (landscape) {
-                    PlayerDimens.BottomScrimLandscape
-                } else {
-                    PlayerDimens.BottomScrimPortrait
-                }
-            )
+            .heightIn(min = PlayerDimens.BottomScrimLandscape)
             .background(PlayerTokens.ScrimBottom)
     ) {
         Column(
@@ -233,11 +217,7 @@ internal fun PlayerBottomBar(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(
-                    start = if (landscape) 24.dp else 12.dp,
-                    end = if (landscape) 24.dp else 12.dp,
-                    bottom = 10.dp
-                )
+                .padding(start = 24.dp, end = 24.dp, bottom = 10.dp)
         ) {
             PlayerSeekBar(
                 controller = controller,
@@ -636,9 +616,11 @@ internal fun PlayerSheets(
 
 @Composable
 private fun SheetContent(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val maxHeight = sheetMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
     Column(
         Modifier
             .fillMaxWidth()
+            .heightIn(max = maxHeight)
             .verticalScroll(rememberScrollState())
     ) {
         Text(

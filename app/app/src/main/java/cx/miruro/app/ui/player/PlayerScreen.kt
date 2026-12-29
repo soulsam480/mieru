@@ -1,6 +1,5 @@
 package cx.miruro.app.ui.player
 
-import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -43,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -112,13 +110,9 @@ fun PlayerScreen(
     val gestures = remember { GestureController(context) }
     val skipper = remember { SkipAutoSkipper() }
     val autoSkipEnabled = remember { autoSkip.settings().introAndOutro }
-    var isFullscreen by remember { mutableStateOf(false) }
     var subtitleStyle by remember { mutableStateOf(styles.subtitleStyle()) }
 
-    BackHandler {
-        if (isFullscreen) isFullscreen = false else onBack()
-    }
-    FullscreenEffect(isFullscreen)
+    BackHandler { onBack() }
 
     LaunchedEffect(chrome.openSheet) {
         if (chrome.openSheet != PlayerSheet.Episodes) vm.onEpisodePickerClosed()
@@ -433,8 +427,6 @@ fun PlayerScreen(
             // Embed episodes can be re-resolved from the player, so retry is always offered.
             isDirect = false
         )
-    val isLandscape =
-        LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val showChrome = chrome.visible && failure == null
     val hasPrevious = vm.hasPreviousEpisode()
     val hasNext = vm.hasNextEpisode()
@@ -456,8 +448,6 @@ fun PlayerScreen(
         chrome.interactionActive = active
         if (active) chrome.visible = true
     }
-    val chipLaneBottom =
-        if (isLandscape) PlayerDimens.ChipLaneBottomLandscape else PlayerDimens.ChipLaneBottom
     val qualityActionLabel =
         qualitySheetModel(
             groups = controller.videoGroups,
@@ -538,7 +528,6 @@ fun PlayerScreen(
                 episode = state.episode,
                 provider = state.stream?.provider,
                 caption = state.caption,
-                isFullscreen = isFullscreen,
                 onBack = onBack,
                 onPreviousEpisode =
                     if (navSlots.previousEnabled && hasPrevious) {
@@ -564,11 +553,9 @@ fun PlayerScreen(
                     } else {
                         null
                     },
-                onToggleFullscreen = { isFullscreen = !isFullscreen },
                 onOpenInfo = onOpenInfo,
                 showPreviousEpisode = navSlots.showPrevious,
-                showNextEpisode = navSlots.showNext,
-                landscape = isLandscape
+                showNextEpisode = navSlots.showNext
             )
         }
 
@@ -616,7 +603,6 @@ fun PlayerScreen(
                         state.unavailableSources.isNotEmpty(),
                 showEpisodes = state.showsEpisodePicker(),
                 skipTimes = state.skipTimes,
-                landscape = isLandscape,
                 onScrubbingChanged = reportChromeInteraction,
                 onOpenSheet = { sheet ->
                     if (sheet == PlayerSheet.Episodes) vm.onEpisodePickerOpened()
@@ -642,8 +628,8 @@ fun PlayerScreen(
         SpeedBoostOverlay(controller.isSpeedBoosted)
 
         // Shared bottom-end stack: Up Next, sourceNotice and SkipPill never overlap each other.
-        // Landscape puts the chip column beside the compact card so the stack stays below the top
-        // controls even in short landscape windows; portrait stacks them vertically.
+        // The chip column sits beside the compact card so the stack stays below the top controls
+        // even in short landscape windows.
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -651,29 +637,32 @@ fun PlayerScreen(
             contentAlignment = Alignment.BottomEnd
         ) {
             val countdown = state.upNextSeconds
-            if (isLandscape && countdown != null) {
-                Row(
-                    modifier = Modifier.padding(end = 16.dp, bottom = chipLaneBottom),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Row(
+                modifier =
+                    Modifier.padding(
+                        end = 16.dp,
+                        bottom = PlayerDimens.ChipLaneBottomLandscape
+                    ),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
-                        SkipPill(
-                            windows = state.skipTimes,
-                            positionMs = { controller.positionMs },
-                            onClick = { controller.seekTo(it.endMs) }
-                        )
-                    }
+                    state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
+                    SkipPill(
+                        windows = state.skipTimes,
+                        positionMs = { controller.positionMs },
+                        onClick = { controller.seekTo(it.endMs) }
+                    )
+                }
+                if (countdown != null) {
                     UpNextCard(
                         secondsLeft = countdown,
                         nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
                         nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
                         artworkUrl = state.artworkUrl,
-                        compact = true,
                         onPlayNow = {
                             vm.playUpNextNow(
                                 context,
@@ -682,36 +671,6 @@ fun PlayerScreen(
                             )
                         },
                         onCancel = { vm.cancelUpNextCountdown() }
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier.padding(end = 16.dp, bottom = chipLaneBottom),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (countdown != null) {
-                        UpNextCard(
-                            secondsLeft = countdown,
-                            nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
-                            nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
-                            artworkUrl = state.artworkUrl,
-                            compact = isLandscape,
-                            onPlayNow = {
-                                vm.playUpNextNow(
-                                    context,
-                                    controller.player.currentPosition,
-                                    controller.player.duration.coerceAtLeast(0L)
-                                )
-                            },
-                            onCancel = { vm.cancelUpNextCountdown() }
-                        )
-                    }
-                    state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
-                    SkipPill(
-                        windows = state.skipTimes,
-                        positionMs = { controller.positionMs },
-                        onClick = { controller.seekTo(it.endMs) }
                     )
                 }
             }

@@ -48,23 +48,29 @@ internal object PlayerTokens {
 
 /** Fixed chrome measurements shared by the bars and the overlays anchored around them. */
 internal object PlayerDimens {
-    val TopScrimPortrait = 140.dp
     val TopScrimLandscape = 96.dp
-    val BottomScrimPortrait = 190.dp
     val BottomScrimLandscape = 120.dp
     val TouchTarget = 44.dp
     val ActionRowHeight = 48.dp
     val SeekTouchHeight = 48.dp
-    val ChipLaneBottom = 136.dp
     val ChipLaneBottomLandscape = 130.dp
 }
 
 private const val COMPACT_TOP_BAR_WIDTH_DP = 400f
 private const val COMPACT_SIX_ACTION_ROW_WIDTH_DP = 480f
+private const val MAX_SHEET_HEIGHT_DP = 520f
+private const val SHEET_HEIGHT_FRACTION = 0.75f
 
-/** Narrow widths compact the top bar. The action row uses [actionRowIsCompact] for its wider fit. */
+/** Narrow landscape windows compact the top bar. The action row uses [actionRowIsCompact]. */
 internal fun topBarIsCompact(widthDp: Float): Boolean = widthDp < COMPACT_TOP_BAR_WIDTH_DP
 
 /** The action row also compacts and scrolls when six actions no longer fit comfortably. */
 internal fun actionRowIsCompact(widthDp: Float, showEpisodes: Boolean): Boolean =
     topBarIsCompact(widthDp) || (showEpisodes && widthDp < COMPACT_SIX_ACTION_ROW_WIDTH_DP)
+
+/**
+ * Caps sheet and picker content to a scrollable portion of a short landscape window while keeping
+ * a finite bound for LazyColumn measurement.
+ */
+internal fun sheetMaxHeightDp(screenHeightDp: Int): Float =
+    minOf(MAX_SHEET_HEIGHT_DP, screenHeightDp * SHEET_HEIGHT_FRACTION).coerceAtLeast(0f)

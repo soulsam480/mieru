@@ -16,20 +16,6 @@ internal object PlayerIcons {
     val SkipNext: ImageVector =
         filled("SkipNext", "M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z")
 
-    val Fullscreen: ImageVector =
-        filled(
-            "Fullscreen",
-            "M7,14H5v5h5v-2H7v-3zM5,10h2V7h3V5H5v5zM17,17h-3v2h5v-5h-2v3z" +
-                "M14,5v2h3v3h2V5h-5z"
-        )
-
-    val FullscreenExit: ImageVector =
-        filled(
-            "FullscreenExit",
-            "M5,16h3v3h2v-5H5v2zM8,8H5v2h5V5H8v3zM14,19h2v-3h3v-2h-5v5z" +
-                "M16,8V5h-2v5h5V8h-3z"
-        )
-
     val Sources: ImageVector =
         filled(
             "Sources",

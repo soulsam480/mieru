@@ -14,6 +14,7 @@ import cx.miruro.app.ui.player.seekFractionForX
 import cx.miruro.app.ui.player.seekPositionMs
 import cx.miruro.app.ui.player.seekStepDescription
 import cx.miruro.app.ui.player.seekThumbX
+import cx.miruro.app.ui.player.sheetMaxHeightDp
 import cx.miruro.app.ui.player.shouldAutoHideChrome
 import cx.miruro.app.ui.player.skipMarkerRanges
 import cx.miruro.app.ui.player.topBarIsCompact
@@ -197,6 +198,15 @@ class PlayerUiHelpersTest {
         assertFalse(actionRowIsCompact(480f, showEpisodes = true))
         assertTrue(actionRowIsCompact(360f, showEpisodes = false))
         assertFalse(actionRowIsCompact(411f, showEpisodes = false))
+    }
+
+    @Test
+    fun sheet_max_height_caps_content_to_a_scrollable_portion_of_the_window() {
+        assertEquals(520f, sheetMaxHeightDp(1000), 0.0001f)
+        assertEquals(520f, sheetMaxHeightDp(720), 0.0001f)
+        assertEquals(309f, sheetMaxHeightDp(412), 0.0001f)
+        assertEquals(240f, sheetMaxHeightDp(320), 0.0001f)
+        assertEquals(0f, sheetMaxHeightDp(0), 0.0001f)
     }
 
     @Test

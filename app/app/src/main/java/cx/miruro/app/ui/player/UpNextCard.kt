@@ -45,101 +45,46 @@ internal fun UpNextCard(
     /** Overrides "EP n" for TV episodes, e.g. "S2 E1". */
     nextLabel: String? = null,
     artworkUrl: String? = null,
-    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val targetLabel = upNextTargetLabel(nextLabel, nextEpisode)
     Box(
         modifier = modifier
-            .widthIn(max = if (compact) 420.dp else 340.dp)
+            .widthIn(max = 420.dp)
             .clip(PlayerTokens.PanelShape)
             .background(PlayerTokens.PanelSurface)
-            .padding(if (compact) 10.dp else 14.dp)
+            .padding(10.dp)
     ) {
-        if (compact) {
-            Column {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+        Column {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                UpNextArtwork(
+                    artworkUrl = artworkUrl,
+                    width = 64.dp,
+                    height = 36.dp,
+                    corner = 8.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
-                    UpNextArtwork(
-                        artworkUrl = artworkUrl,
-                        width = 64.dp,
-                        height = 36.dp,
-                        corner = 8.dp
+                    UpNextEyebrow()
+                    Text(
+                        upNextCountdownLabel(secondsLeft),
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        UpNextEyebrow()
-                        Text(
-                            upNextCountdownLabel(secondsLeft),
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (targetLabel != null) {
-                            UpNextTarget(targetLabel)
-                        }
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PlayerFlatButton(
-                            label = "Play now",
-                            onClick = onPlayNow,
-                            color = PlayerTokens.Accent
-                        )
-                        PlayerFlatButton(
-                            label = "Cancel",
-                            onClick = onCancel,
-                            color = PlayerTokens.IconSecondary
-                        )
+                    if (targetLabel != null) {
+                        UpNextTarget(targetLabel)
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                UpNextCountdownBar(secondsLeft)
-            }
-        } else {
-            Column {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    UpNextArtwork(
-                        artworkUrl = artworkUrl,
-                        width = 96.dp,
-                        height = 54.dp,
-                        corner = 12.dp
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        UpNextEyebrow()
-                        Text(
-                            upNextCountdownLabel(secondsLeft),
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (targetLabel != null) {
-                            UpNextTarget(targetLabel)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                UpNextCountdownBar(secondsLeft)
-                Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     PlayerFlatButton(
@@ -154,6 +99,8 @@ internal fun UpNextCard(
                     )
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            UpNextCountdownBar(secondsLeft)
         }
     }
 }
