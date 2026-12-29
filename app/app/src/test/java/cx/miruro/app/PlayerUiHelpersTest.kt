@@ -1,6 +1,8 @@
 package cx.miruro.app
 
 import cx.miruro.app.data.SkipTime
+import cx.miruro.app.ui.player.GestureHud
+import cx.miruro.app.ui.player.GestureKind
 import cx.miruro.app.ui.player.PlayerSheet
 import cx.miruro.app.ui.player.SEEK_STEP_MILLIS
 import cx.miruro.app.ui.player.SEEK_STEP_SECONDS
@@ -17,10 +19,12 @@ import cx.miruro.app.ui.player.seekPositionMs
 import cx.miruro.app.ui.player.seekStepDescription
 import cx.miruro.app.ui.player.seekThumbX
 import cx.miruro.app.ui.player.shouldAutoHideChrome
+import cx.miruro.app.ui.player.shouldShowBrightnessHud
 import cx.miruro.app.ui.player.skipMarkerRanges
 import cx.miruro.app.ui.player.topBarIsCompact
 import cx.miruro.app.ui.player.upNextCountdownFraction
 import cx.miruro.app.ui.player.upNextTargetLabel
+import cx.miruro.app.ui.player.visibleGestureHud
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -215,5 +219,20 @@ class PlayerUiHelpersTest {
         assertEquals(1f, brightnessFromSystemLevel(255), 0.0001f)
         assertEquals(1f, brightnessFromSystemLevel(999), 0.0001f)
         assertEquals(0.5f, brightnessFromSystemLevel(128), 0.01f)
+    }
+
+    @Test
+    fun brightness_gesture_hud_only_appears_without_chrome() {
+        assertFalse(shouldShowBrightnessHud(chromeVisible = true))
+        assertTrue(shouldShowBrightnessHud(chromeVisible = false))
+
+        val brightnessHud = GestureHud(GestureKind.Brightness, 0.6f)
+        assertNull(visibleGestureHud(brightnessHud, chromeVisible = true))
+        assertEquals(brightnessHud, visibleGestureHud(brightnessHud, chromeVisible = false))
+        assertNull(visibleGestureHud(null, chromeVisible = false))
+
+        val volumeHud = GestureHud(GestureKind.Volume, 0.4f)
+        assertEquals(volumeHud, visibleGestureHud(volumeHud, chromeVisible = true))
+        assertEquals(volumeHud, visibleGestureHud(volumeHud, chromeVisible = false))
     }
 }

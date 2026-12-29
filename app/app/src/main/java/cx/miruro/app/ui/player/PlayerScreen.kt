@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -426,6 +427,7 @@ fun PlayerScreen(
     val isLandscape =
         LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val showChrome = chrome.visible && failure == null
+    val showChromeState = rememberUpdatedState(showChrome)
     val hasPrevious = vm.hasPreviousEpisode()
     val hasNext = vm.hasNextEpisode()
     val navSlots =
@@ -472,7 +474,8 @@ fun PlayerScreen(
                     }
                 },
                 onHoldStart = controller::beginSpeedBoost,
-                onHoldEnd = controller::endSpeedBoost
+                onHoldEnd = controller::endSpeedBoost,
+                chromeVisible = { showChromeState.value }
             )
     ) {
         PlayerSurface(controller, subtitleStyle, chrome.visible, Modifier.fillMaxSize())
@@ -624,7 +627,7 @@ fun PlayerScreen(
         }
 
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            GestureHudOverlay(gestures.hud)
+            GestureHudOverlay(visibleGestureHud(gestures.hud, showChrome))
         }
 
         SeekFeedbackOverlay(
