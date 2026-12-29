@@ -2,6 +2,8 @@ package cx.miruro.app.ui.media
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cx.miruro.app.data.EpisodeProgress
+import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.Subtitle
 import cx.miruro.app.data.embed.MirrorResolver
 import cx.miruro.app.data.embed.MirrorSource
@@ -27,6 +29,8 @@ data class ShowDetailUiState(
     val detail: MediaDetail? = null,
     val selectedSeason: Int? = null,
     val episodes: List<MediaEpisode> = emptyList(),
+    /** Saved progress for the selected season's episode rows, keyed by episode number. */
+    val watched: Map<Int, EpisodeProgress> = emptyMap(),
     val loading: Boolean = true,
     val episodesLoading: Boolean = false,
     val error: String? = null,
@@ -58,6 +62,7 @@ data class ShowDetailUiState(
 class ShowDetailViewModel(
     private val api: OneShowsApi,
     private val kind: MediaKind,
+    private val progress: ProgressStore,
     private val mirrors: MirrorSourceResolver = MirrorResolver(),
     /** Safety cap for the first-source wait; defaults to the full session provider budget. */
     private val firstSourceTimeoutMs: Long = PROVIDER_SESSION_TIMEOUT_MS,
@@ -95,6 +100,7 @@ class ShowDetailViewModel(
                                 error = null,
                                 selectedSeason = season?.number,
                                 episodes = emptyList(),
+                                watched = emptyMap(),
                                 episodesError = null
                             )
                         }
@@ -128,10 +134,24 @@ class ShowDetailViewModel(
         loadSeason(mediaId, season)
     }
 
+    fun refreshProgress() {
+        val current = _state.value
+        val season = current.selectedSeason ?: return
+        val watched = watchedByEpisode(progress, mediaId, season, current.episodes)
+        _state.update { state ->
+            if (state.selectedSeason == season) state.copy(watched = watched) else state
+        }
+    }
+
     private fun loadSeason(id: String, number: Int) {
         seasonJob?.cancel()
         _state.update {
-            it.copy(selectedSeason = number, episodesLoading = true, episodesError = null)
+            it.copy(
+                selectedSeason = number,
+                episodesLoading = true,
+                episodesError = null,
+                watched = emptyMap()
+            )
         }
 
         seasonJob =
@@ -141,6 +161,7 @@ class ShowDetailViewModel(
                         _state.update {
                             it.copy(
                                 episodes = episodes,
+                                watched = watchedByEpisode(progress, id, number, episodes),
                                 episodesLoading = false,
                                 episodesError = null
                             )
@@ -276,6 +297,22 @@ class ShowDetailViewModel(
         const val MAX_CONCURRENT = 4
     }
 }
+
+/** Saved progress for the rows of one season, keyed by episode number. */
+internal fun watchedByEpisode(
+    progress: ProgressStore,
+    mediaId: String,
+    season: Int,
+    episodes: List<MediaEpisode>
+): Map<Int, EpisodeProgress> = episodes
+    .mapNotNull { episode ->
+        progress.progressOf(mediaId, season, episode.number)?.let { episode.number to it }
+    }
+    .toMap()
+
+/** Where tapping an episode row should resume. */
+internal fun resumeStartMs(watched: Map<Int, EpisodeProgress>, episode: Int): Long =
+    watched[episode]?.positionMs ?: 0L
 
 /**
  * Season 1 when it has episodes

@@ -206,6 +206,7 @@ fun MiruroNavHost(app: MiruroApp) {
                     mediaId = args?.getString("id").orEmpty(),
                     kind = kindOf(args?.getString("kind")),
                     fallbackTitle = args?.getString("title").orEmpty(),
+                    progress = app.progress,
                     watchlist = app.watchlist,
                     shareBase = app.oneShowsSource.site(),
                     onBack = { nav.popBackStack() },

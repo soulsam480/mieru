@@ -418,6 +418,7 @@ class PlayerViewModel(
     /** Records the episode identity the controller actually opened; loading targets do not move it. */
     fun notePlaybackOpened(state: PlayerUiState) {
         progressTarget.onOpened(state)
+        promoteOpenedEpisode(progress, state.progressSnapshot())
     }
 
     fun saveProgress(positionMs: Long, durationMs: Long) {
@@ -426,25 +427,23 @@ class PlayerViewModel(
     }
 
     private fun recordProgress(snapshot: ProgressSnapshot, positionMs: Long, durationMs: Long) {
-        if (positionMs <= 0L || durationMs <= 0L) return
+        val saved = progressSaveFor(positionMs, durationMs) ?: return
         val title =
             if (snapshot.kind == MediaKind.ANIME.name) {
                 snapshot.title.ifBlank { "Episode" }
             } else {
                 snapshot.title
             }
-        viewModelScope.launch {
-            progress.record(
-                animeId = snapshot.mediaId,
-                title = title,
-                cover = snapshot.cover,
-                episode = snapshot.episode,
-                positionMs = positionMs,
-                durationMs = durationMs,
-                season = snapshot.season,
-                kind = snapshot.kind
-            )
-        }
+        progress.record(
+            animeId = snapshot.mediaId,
+            title = title,
+            cover = snapshot.cover,
+            episode = snapshot.episode,
+            positionMs = saved.positionMs,
+            durationMs = saved.durationMs,
+            season = snapshot.season,
+            kind = snapshot.kind
+        )
     }
 
     /** Plays the next episode in place, saving progress for the outgoing one first. */
@@ -456,6 +455,7 @@ class PlayerViewModel(
             val target = current.nextTarget ?: return
             switchTvEpisode(context, target, positionMs, durationMs)
         } else {
+            recordProgress(current.progressSnapshot(), positionMs, durationMs)
             nextEpisode()?.let(::load)
         }
     }
@@ -469,6 +469,7 @@ class PlayerViewModel(
             val target = current.previousTarget ?: return
             switchTvEpisode(context, target, positionMs, durationMs)
         } else {
+            recordProgress(current.progressSnapshot(), positionMs, durationMs)
             previousEpisode()?.let(::load)
         }
     }

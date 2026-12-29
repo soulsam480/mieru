@@ -9,10 +9,12 @@ import cx.miruro.app.data.oneshows.MediaKind
 import cx.miruro.app.ui.player.PlayerUiState
 import cx.miruro.app.ui.player.ProgressSnapshot
 import cx.miruro.app.ui.player.ProgressTargetTracker
+import cx.miruro.app.ui.player.SavedProgress
 import cx.miruro.app.ui.player.advancingUpNext
 import cx.miruro.app.ui.player.canTransitionEpisode
 import cx.miruro.app.ui.player.claimUpNextAction
 import cx.miruro.app.ui.player.forEpisode
+import cx.miruro.app.ui.player.progressSaveFor
 import cx.miruro.app.ui.player.progressSnapshot
 import cx.miruro.app.ui.player.startingUpNextCountdown
 import org.junit.Assert.assertEquals
@@ -226,5 +228,15 @@ class EpisodeTransitionTest {
             firstClaim.state.claimUpNextAction().claimed
         )
         assertFalse(cancelled.claimUpNextAction().claimed)
+    }
+
+    @Test
+    fun progress_save_accepts_unknown_duration_and_clamps_only_known_duration() {
+        assertEquals(SavedProgress(42_000, 0), progressSaveFor(42_000, 0))
+        assertEquals(SavedProgress(42_000, 0), progressSaveFor(42_000, -1))
+        assertEquals(SavedProgress(42_000, 60_000), progressSaveFor(42_000, 60_000))
+        assertEquals(SavedProgress(60_000, 60_000), progressSaveFor(75_000, 60_000))
+        assertNull(progressSaveFor(0, 60_000))
+        assertNull(progressSaveFor(-10, 0))
     }
 }

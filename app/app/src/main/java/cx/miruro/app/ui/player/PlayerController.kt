@@ -115,6 +115,9 @@ internal class PlayerController(context: Context) {
     /** Called when playback reaches the end of the current item. */
     var onPlaybackEnded: () -> Unit = {}
 
+    /** Called after a viewer pause or seek so progress can be checkpointed immediately. */
+    var onProgressCheckpoint: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> }
+
     private var selectedSpeed by mutableFloatStateOf(NORMAL_SPEED)
     private var pendingRestore: TrackRestore? = null
     private var pendingAudioDone = true
@@ -219,11 +222,22 @@ internal class PlayerController(context: Context) {
     }
 
     fun togglePlayPause() {
-        if (player.isPlaying) player.pause() else player.play()
+        if (player.isPlaying) {
+            player.pause()
+            checkpoint(player.currentPosition)
+        } else {
+            player.play()
+        }
     }
 
     fun seekTo(positionMs: Long) {
-        player.seekTo(positionMs.coerceIn(0L, maxOf(durationMs, 0L)))
+        val target = positionMs.coerceIn(0L, maxOf(durationMs, 0L))
+        player.seekTo(target)
+        checkpoint(target)
+    }
+
+    private fun checkpoint(positionMs: Long) {
+        onProgressCheckpoint(positionMs, player.duration.coerceAtLeast(0L))
     }
 
     fun seekBy(deltaMs: Long) {

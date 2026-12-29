@@ -1,8 +1,23 @@
 package cx.miruro.app.ui.player
 
+import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.oneshows.MediaKind
 
 internal const val UP_NEXT_TICK_MILLIS = 1_000L
+
+internal data class SavedProgress(val positionMs: Long, val durationMs: Long)
+
+/**
+ * Normalises a progress save. A positive position with an unknown duration is still valid; the
+ * duration is only used to clamp when the player actually knows it.
+ */
+internal fun progressSaveFor(positionMs: Long, durationMs: Long): SavedProgress? {
+    if (positionMs <= 0L) return null
+    val safeDuration = durationMs.coerceAtLeast(0L)
+    val position =
+        if (safeDuration > 0L) positionMs.coerceAtMost(safeDuration) else positionMs
+    return if (position > 0L) SavedProgress(position, safeDuration) else null
+}
 
 /** Tracks the episode identity most recently opened on the player controller. */
 internal class ProgressTargetTracker {
@@ -12,6 +27,19 @@ internal class ProgressTargetTracker {
     fun onOpened(state: PlayerUiState) {
         current = state.progressSnapshot()
     }
+}
+
+/** Promotes a newly opened TV episode before its first periodic save can happen. */
+internal fun promoteOpenedEpisode(progress: ProgressStore, snapshot: ProgressSnapshot) {
+    if (snapshot.kind != MediaKind.TV.name) return
+    progress.markOpened(
+        animeId = snapshot.mediaId,
+        title = snapshot.title,
+        cover = snapshot.cover,
+        episode = snapshot.episode,
+        season = snapshot.season,
+        kind = snapshot.kind
+    )
 }
 
 /** Episode navigation may only start while a real stream is open, not during a load/failure. */

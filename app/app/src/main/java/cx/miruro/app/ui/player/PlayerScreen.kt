@@ -105,6 +105,9 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         view.keepScreenOn = true
+        controller.onProgressCheckpoint = { position, duration ->
+            vm.saveProgress(position, duration)
+        }
         controller.attach()
         PlaybackDiagnostics.attach(controller.player)
         controller.onPlaybackFailure = {
@@ -245,9 +248,13 @@ fun PlayerScreen(
         if (state.loading) controller.player.pause()
     }
 
-    // No background playback: leaving the app pauses, and the screen brightness goes back
-    // to the system.
+    // No background playback: leaving the app saves and pauses, and the screen brightness goes
+    // back to the system.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        vm.saveProgress(
+            controller.player.currentPosition,
+            controller.player.duration.coerceAtLeast(0L)
+        )
         controller.player.pause()
         gestures.releaseBrightness()
     }
@@ -265,9 +272,10 @@ fun PlayerScreen(
     LaunchedEffect(state.playbackKey) {
         while (true) {
             delay(PROGRESS_SAVE_MILLIS)
-            if (controller.isPlaying) {
-                vm.saveProgress(controller.player.currentPosition, controller.player.duration)
-            }
+            vm.saveProgress(
+                controller.player.currentPosition,
+                controller.player.duration.coerceAtLeast(0L)
+            )
         }
     }
 
