@@ -120,6 +120,10 @@ fun PlayerScreen(
     }
     FullscreenEffect(isFullscreen)
 
+    LaunchedEffect(chrome.openSheet) {
+        if (chrome.openSheet != PlayerSheet.Episodes) vm.onEpisodePickerClosed()
+    }
+
     DisposableEffect(Unit) {
         view.keepScreenOn = true
         controller.onProgressCheckpoint = { position, duration ->
@@ -771,7 +775,8 @@ fun PlayerScreen(
                 controller.player.currentPosition,
                 controller.player.duration.coerceAtLeast(0L)
             )
-        }
+        },
+        onEpisodesClosed = vm::onEpisodePickerClosed
     )
 }
 

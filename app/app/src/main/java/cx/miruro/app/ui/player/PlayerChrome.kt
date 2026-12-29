@@ -261,7 +261,7 @@ internal fun PlayerBottomBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement =
                         if (compactActions) {
-                            Arrangement.spacedBy(6.dp)
+                            Arrangement.spacedBy(2.dp)
                         } else {
                             Arrangement.SpaceBetween
                         }
@@ -358,12 +358,16 @@ internal fun PlayerSheets(
     pickerState: EpisodePickerState = EpisodePickerState.Hidden,
     onSelectPickerSeason: (Int) -> Unit = {},
     onRetryPicker: () -> Unit = {},
-    onSelectPickerEpisode: (Int, Int) -> Boolean = { _, _ -> false }
+    onSelectPickerEpisode: (Int, Int) -> Boolean = { _, _ -> false },
+    onEpisodesClosed: () -> Unit = {}
 ) {
     val open = chrome.openSheet
     if (open == PlayerSheet.None) return
 
-    val dismiss = { chrome.openSheet = PlayerSheet.None }
+    val dismiss = {
+        if (chrome.openSheet == PlayerSheet.Episodes) onEpisodesClosed()
+        chrome.openSheet = PlayerSheet.None
+    }
 
     // The player is always a dark cinema surface; force the dark scheme so a light system theme
     // cannot flash a pale sheet over the video.

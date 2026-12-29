@@ -99,13 +99,8 @@ private fun TvPickerContent(
             state.items.isEmpty() -> item {
                 PickerMessage("No episodes listed for this season.")
             }
-        }
-        val rowsVisible =
-            state.items.isNotEmpty() &&
-                !state.episodesLoading &&
-                state.episodesError == null
-        if (rowsVisible) {
-            items(state.items, key = { it.number }) { item ->
+
+            else -> items(state.items, key = { it.number }) { item ->
                 val season = state.selectedSeason ?: return@items
                 EpisodePickerRow(
                     thumbnailUrl = item.thumbnailUrl,

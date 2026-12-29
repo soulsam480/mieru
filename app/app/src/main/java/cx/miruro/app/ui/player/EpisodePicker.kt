@@ -70,6 +70,17 @@ internal fun defaultPickerSeason(seasons: List<SeasonInfo>, currentSeason: Int):
     else -> seasons.first().number
 }
 
+/** Keeps an already selected season while valid, otherwise uses the default for the season list. */
+internal fun normalizePickerSeason(
+    selectedSeason: Int,
+    seasons: List<SeasonInfo>,
+    currentSeason: Int
+): Int = if (seasons.isEmpty() || seasons.any { it.number == selectedSeason }) {
+    selectedSeason
+} else {
+    defaultPickerSeason(seasons, currentSeason)
+}
+
 /** TV rows match the detail screen: newest first, no invented lock rules. */
 internal fun tvPickerItems(
     episodes: List<MediaEpisode>,

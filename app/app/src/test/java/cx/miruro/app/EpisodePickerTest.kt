@@ -4,6 +4,7 @@ import cx.miruro.app.data.Episode
 import cx.miruro.app.data.EpisodeProgress
 import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.StreamOption
+import cx.miruro.app.data.oneshows.EpisodeTarget
 import cx.miruro.app.data.oneshows.MediaEpisode
 import cx.miruro.app.data.oneshows.MediaKind
 import cx.miruro.app.data.oneshows.SeasonInfo
@@ -11,17 +12,21 @@ import cx.miruro.app.ui.player.EpisodePickerMode
 import cx.miruro.app.ui.player.EpisodePickerState
 import cx.miruro.app.ui.player.EpisodeSelectionOutcome
 import cx.miruro.app.ui.player.PlayerUiState
+import cx.miruro.app.ui.player.UpNextPickerGate
 import cx.miruro.app.ui.player.advancingUpNext
 import cx.miruro.app.ui.player.animeEpisodeSelectable
 import cx.miruro.app.ui.player.animePickerItems
+import cx.miruro.app.ui.player.canStartUpNextCountdown
 import cx.miruro.app.ui.player.cancellingUpNextCountdown
 import cx.miruro.app.ui.player.claimUpNextAction
 import cx.miruro.app.ui.player.defaultPickerSeason
 import cx.miruro.app.ui.player.episodePickerMode
 import cx.miruro.app.ui.player.episodeSelectionOutcome
 import cx.miruro.app.ui.player.episodeStartPositionMs
+import cx.miruro.app.ui.player.normalizePickerSeason
 import cx.miruro.app.ui.player.selectingSeason
 import cx.miruro.app.ui.player.showsEpisodePicker
+import cx.miruro.app.ui.player.startingUpNextCountdown
 import cx.miruro.app.ui.player.tvEpisodeExists
 import cx.miruro.app.ui.player.tvPickerItems
 import cx.miruro.app.ui.player.tvPickerState
@@ -145,6 +150,9 @@ class EpisodePickerTest {
         assertEquals(1, defaultPickerSeason(seasons, currentSeason = 1))
         assertEquals(0, defaultPickerSeason(seasons, currentSeason = 7))
         assertEquals(4, defaultPickerSeason(emptyList(), currentSeason = 4))
+        assertEquals(2, normalizePickerSeason(3, seasons, currentSeason = 2))
+        assertEquals(0, normalizePickerSeason(0, seasons, currentSeason = 2))
+        assertEquals(5, normalizePickerSeason(5, emptyList(), currentSeason = 2))
 
         val state =
             tvPickerState(
@@ -452,5 +460,63 @@ class EpisodePickerTest {
         assertFalse(cancelled.claimUpNextAction().claimed)
         assertNull(cancelled.advancingUpNext(expected = 5).upNextSeconds)
         assertEquals(cancelled, cancelled.cancellingUpNextCountdown())
+    }
+
+    @Test
+    fun countdown_start_is_blocked_and_deferred_while_picker_is_open() {
+        val ended =
+            playerState(MediaKind.TV, season = 1, episode = 1)
+                .copy(nextTarget = EpisodeTarget(1, 2))
+        assertTrue(ended.canStartUpNextCountdown())
+        assertNull(ended.startingUpNextCountdown(pickerOpen = true).upNextSeconds)
+        val blockedClaim = ended.copy(upNextSeconds = 3).claimUpNextAction(pickerOpen = true)
+        assertFalse(blockedClaim.claimed)
+        assertEquals(3, blockedClaim.state.upNextSeconds)
+
+        val gate = UpNextPickerGate()
+        gate.onEpisodesOpened(hasActiveCountdown = false)
+        assertTrue(gate.isOpen)
+        assertTrue(gate.deferIfOpen(ended))
+        assertTrue(gate.countdownDeferred)
+        assertTrue("closing resumes the deferred ended-episode countdown", gate.onEpisodesClosed())
+        assertFalse(gate.isOpen)
+        assertFalse(gate.countdownDeferred)
+        assertEquals(
+            5,
+            ended.startingUpNextCountdown(pickerOpen = gate.isOpen).upNextSeconds
+        )
+    }
+
+    @Test
+    fun active_countdown_is_deferred_on_open_and_selection_clears_resume() {
+        val counting =
+            playerState(MediaKind.TV, season = 1, episode = 1)
+                .copy(nextTarget = EpisodeTarget(1, 2), upNextSeconds = 3)
+        val gate = UpNextPickerGate()
+        gate.onEpisodesOpened(hasActiveCountdown = counting.upNextSeconds != null)
+        assertTrue(gate.countdownDeferred)
+        val cancelled = counting.cancellingUpNextCountdown()
+        assertNull(cancelled.upNextSeconds)
+        assertNull(cancelled.advancingUpNext(expected = 3).upNextSeconds)
+
+        gate.onEpisodeSelected()
+        assertFalse("selection leaves the countdown cancelled", gate.onEpisodesClosed())
+        assertFalse(gate.isOpen)
+        assertFalse(gate.countdownDeferred)
+        assertNull(
+            cancelled.copy(
+                loading = true,
+                options = emptyList()
+            ).startingUpNextCountdown().upNextSeconds
+        )
+    }
+
+    @Test
+    fun closing_picker_without_an_ended_signal_does_not_start_a_countdown() {
+        val gate = UpNextPickerGate()
+        gate.onEpisodesOpened(hasActiveCountdown = false)
+        assertFalse(gate.onEpisodesClosed())
+        assertFalse(gate.isOpen)
+        assertFalse(gate.onEpisodesClosed())
     }
 }

@@ -61,9 +61,13 @@ internal fun PlayerUiState.hasNextPlaybackEpisode(): Boolean =
 internal fun PlayerUiState.hasPreviousPlaybackEpisode(): Boolean =
     if (isTvEmbed) previousTarget != null else episodes.any { it.number < episode }
 
+/** Whether an ended-playback countdown may start now. */
+internal fun PlayerUiState.canStartUpNextCountdown(): Boolean =
+    upNextSeconds == null && canTransitionEpisode() && hasNextPlaybackEpisode()
+
 /** Starts the five-second up-next countdown once, only with a playable stream and a next episode. */
-internal fun PlayerUiState.startingUpNextCountdown(): PlayerUiState =
-    if (upNextSeconds != null || !canTransitionEpisode() || !hasNextPlaybackEpisode()) {
+internal fun PlayerUiState.startingUpNextCountdown(pickerOpen: Boolean = false): PlayerUiState =
+    if (pickerOpen || !canStartUpNextCountdown()) {
         this
     } else {
         copy(upNextSeconds = UP_NEXT_COUNTDOWN_SECONDS)
@@ -77,17 +81,54 @@ internal fun PlayerUiState.advancingUpNext(expected: Int): PlayerUiState =
         this
     }
 
-/** One-shot claim for Play now / zero tick; a second or post-Cancel claim returns false. */
+/** One-shot claim for Play now / zero tick; a second, post-Cancel or picker-open claim returns false. */
 internal data class UpNextClaim(val state: PlayerUiState, val claimed: Boolean)
 
-internal fun PlayerUiState.claimUpNextAction(): UpNextClaim {
-    if (upNextSeconds == null) return UpNextClaim(this, false)
+internal fun PlayerUiState.claimUpNextAction(pickerOpen: Boolean = false): UpNextClaim {
+    if (pickerOpen || upNextSeconds == null) return UpNextClaim(this, false)
     return UpNextClaim(copy(upNextSeconds = null), true)
 }
 
 /** Clears an active countdown so a waking tick or later claim cannot switch episodes. */
 internal fun PlayerUiState.cancellingUpNextCountdown(): PlayerUiState =
     if (upNextSeconds == null) this else copy(upNextSeconds = null)
+
+/**
+ * Keeps up-next from starting or being claimed while the episode picker covers the player.
+ * An ended-playback signal or active countdown that arrives while open is deferred and released
+ * only when the picker closes without an episode selection.
+ */
+internal class UpNextPickerGate {
+    var isOpen: Boolean = false
+        private set
+    var countdownDeferred: Boolean = false
+        private set
+
+    fun onEpisodesOpened(hasActiveCountdown: Boolean) {
+        isOpen = true
+        if (hasActiveCountdown) countdownDeferred = true
+    }
+
+    /** Returns true when the countdown is blocked; remembers a legal end signal to resume later. */
+    fun deferIfOpen(state: PlayerUiState): Boolean {
+        if (!isOpen) return false
+        if (state.canStartUpNextCountdown()) countdownDeferred = true
+        return true
+    }
+
+    fun onEpisodeSelected() {
+        countdownDeferred = false
+    }
+
+    /** Returns true when a deferred ended-episode countdown should start after this close. */
+    fun onEpisodesClosed(): Boolean {
+        if (!isOpen) return false
+        isOpen = false
+        val resume = countdownDeferred
+        countdownDeferred = false
+        return resume
+    }
+}
 
 /** Applies a late preferred-source switch, promoting it beside the selected row. */
 internal fun PlayerUiState.withAutoSelection(index: Int, positionMs: Long?): PlayerUiState {

@@ -165,6 +165,7 @@ class PlayerViewModel(
     private val fallback = PlayerSourceFallback()
     private val progressTarget = ProgressTargetTracker()
     private var upNextCountdownJob: Job? = null
+    private val upNextGate = UpNextPickerGate()
     private var currentSession: ResolutionSession? = null
     private var sessionJob: Job? = null
     private var currentResolveJob: Job? = null
@@ -291,6 +292,7 @@ class PlayerViewModel(
                 autoSelect = null
             )
         }
+        refreshPickerIfOpen()
 
         val media = _state.value.mediaId
         val fetchEpisodes = _state.value.episodes.isEmpty() && !animeEpisodesLoading
@@ -484,7 +486,7 @@ class PlayerViewModel(
     /** Plays the next episode in place, saving progress for the outgoing one first. */
     fun playNext(context: Context, positionMs: Long, durationMs: Long) {
         val current = _state.value
-        if (!current.canTransitionEpisode()) return
+        if (upNextGate.isOpen || !current.canTransitionEpisode()) return
         cancelUpNextCountdown()
         if (current.isTvEmbed) {
             val target = current.nextTarget ?: return
@@ -498,7 +500,7 @@ class PlayerViewModel(
     /** Plays the previous episode in place, saving progress for the outgoing one first. */
     fun playPrevious(context: Context, positionMs: Long, durationMs: Long) {
         val current = _state.value
-        if (!current.canTransitionEpisode()) return
+        if (upNextGate.isOpen || !current.canTransitionEpisode()) return
         cancelUpNextCountdown()
         if (current.isTvEmbed) {
             val target = current.previousTarget ?: return
@@ -515,6 +517,11 @@ class PlayerViewModel(
 
     /** Starts the up-next countdown once when playback ends; never during loading/failure. */
     fun startUpNextCountdown() {
+        if (upNextGate.deferIfOpen(_state.value)) return
+        startUpNextCountdownNow()
+    }
+
+    private fun startUpNextCountdownNow() {
         _state.update { it.startingUpNextCountdown() }
         val started = _state.value.upNextSeconds ?: return
         if (started <= 0 || upNextCountdownJob?.isActive == true) return
@@ -538,12 +545,20 @@ class PlayerViewModel(
 
     /** Opens the episode sheet: cancel auto-next and prepare the current title's list. */
     fun onEpisodePickerOpened() {
+        upNextGate.onEpisodesOpened(hasActiveCountdown = _state.value.upNextSeconds != null)
         cancelUpNextCountdown()
         val current = _state.value
         when (current.episodePickerMode()) {
             EpisodePickerMode.TV -> openTvPicker(current)
             EpisodePickerMode.ANIME -> publishAnimePicker(current)
             null -> _pickerState.value = EpisodePickerState.Hidden
+        }
+    }
+
+    /** Closes the episode sheet and resumes a deferred countdown only without a selection. */
+    fun onEpisodePickerClosed() {
+        if (upNextGate.onEpisodesClosed()) {
+            startUpNextCountdownNow()
         }
     }
 
@@ -641,7 +656,13 @@ class PlayerViewModel(
     private fun publishTvPicker() {
         val current = _state.value
         if (!current.isTvEmbed) return
-        val selected = pickerSelectedSeason ?: return
+        val selected =
+            normalizePickerSeason(
+                selectedSeason = pickerSelectedSeason ?: return,
+                seasons = tvSeasons,
+                currentSeason = current.season
+            )
+        pickerSelectedSeason = selected
         val episodes = tvEpisodes[selected]
         val watched =
             watchedByEpisode(progress, MediaKind.TV, current.mediaId, selected, episodes.orEmpty())
@@ -686,6 +707,16 @@ class PlayerViewModel(
             )
     }
 
+    private fun refreshPickerIfOpen() {
+        if (!upNextGate.isOpen) return
+        val current = _state.value
+        when (current.episodePickerMode()) {
+            EpisodePickerMode.TV -> publishTvPicker()
+            EpisodePickerMode.ANIME -> publishAnimePicker(current)
+            null -> Unit
+        }
+    }
+
     /**
      * Plays a picker target in place. Returns false while loading/streamless, for movies, or
      * when the target is not in the loaded data; the current episode returns true without
@@ -718,9 +749,13 @@ class PlayerViewModel(
         ) {
             EpisodeSelectionOutcome.IGNORED -> false
 
-            EpisodeSelectionOutcome.CURRENT -> true
+            EpisodeSelectionOutcome.CURRENT -> {
+                upNextGate.onEpisodeSelected()
+                true
+            }
 
             EpisodeSelectionOutcome.SWITCH -> {
+                upNextGate.onEpisodeSelected()
                 cancelUpNextCountdown()
                 when (mode) {
                     EpisodePickerMode.TV ->
@@ -743,9 +778,10 @@ class PlayerViewModel(
 
     /** One-shot Play now / zero-tick action: claim the countdown, then play the next episode. */
     fun playUpNextNow(context: Context, positionMs: Long, durationMs: Long) {
+        if (upNextGate.isOpen) return
         var claimed = false
         _state.update { state ->
-            val claim = state.claimUpNextAction()
+            val claim = state.claimUpNextAction(pickerOpen = upNextGate.isOpen)
             claimed = claim.claimed
             claim.state
         }
@@ -826,6 +862,7 @@ class PlayerViewModel(
         }
         refreshTvTargets()
         ensureTvNavigation(target.season)
+        refreshPickerIfOpen()
         resolveTvEpisode(context, target.season, target.episode, startMs, selector, generation)
     }
 
@@ -999,7 +1036,16 @@ class PlayerViewModel(
                         requestTvNavigationSeasons(shows, media, it)
                         refreshTvTargets()
                     }
-                    pickerSelectedSeason?.let { requestLoadTvSeason(shows, media, it) }
+                    pickerSelectedSeason?.let { selected ->
+                        val normalized =
+                            normalizePickerSeason(
+                                selectedSeason = selected,
+                                seasons = tvSeasons,
+                                currentSeason = _state.value.season
+                            )
+                        pickerSelectedSeason = normalized
+                        requestLoadTvSeason(shows, media, normalized)
+                    }
                     publishTvPicker()
                 }
             }

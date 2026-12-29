@@ -62,7 +62,7 @@ internal object PlayerDimens {
 private const val COMPACT_TOP_BAR_WIDTH_DP = 400f
 private const val COMPACT_SIX_ACTION_ROW_WIDTH_DP = 480f
 
-/** Narrow widths compact both the top bar and the bottom flat action row. */
+/** Narrow widths compact the top bar. The action row uses [actionRowIsCompact] for its wider fit. */
 internal fun topBarIsCompact(widthDp: Float): Boolean = widthDp < COMPACT_TOP_BAR_WIDTH_DP
 
 /** The action row also compacts and scrolls when six actions no longer fit comfortably. */

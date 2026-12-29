@@ -114,7 +114,7 @@ internal fun PlayerFlatAction(
             }
             .padding(horizontal = if (compact) 0.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 3.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 3.dp)
     ) {
         Icon(
             imageVector = icon,
