@@ -41,6 +41,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,6 +55,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
@@ -88,9 +91,14 @@ fun ShowsScreen(
         }
     }
 
-    // Recomputed whenever anything is watched, so coming back from the player shows the new row.
+    // Recomputed whenever anything is watched and again on resume, so coming back from the
+    // player always shows the new row.
     val progressRevision by progress.revision.collectAsStateWithLifecycle()
-    val continueItems = remember(progressRevision, kind) { progress.continueWatching(kind.name) }
+    var resumeRefresh by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeRefresh++ }
+    val continueItems = remember(progressRevision, resumeRefresh, kind) {
+        progress.continueWatching(kind.name)
+    }
 
     Scaffold(
         topBar = {

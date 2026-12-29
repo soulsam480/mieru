@@ -259,38 +259,40 @@ internal fun vidyEmbeds(
     val provider = providerWithServer(label, server.name)
     val playlist =
         payload.playlist.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
-    if (playlist != null) {
-        return listOf(
-            ResolvedEmbed(
-                url = playlist,
-                headers = headers,
-                provider = provider,
-                server = server.name,
-                language = server.language,
-                flag = server.flag
-            )
-        )
-    }
     val sources =
         payload.sources
             .map { VidySource(quality = it.quality.trim(), url = it.url.trim()) }
             .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
             .filter { server.qualityFilter.isBlank() || it.quality == server.qualityFilter }
             .distinctBy { it.url }
-    if (sources.isEmpty()) return emptyList()
     val qualities = uniqueVidyQualities(sources)
-    return qualities.map { quality ->
-        ResolvedEmbed(
-            url = quality.url,
-            headers = headers,
-            provider = qualityProviderLabel(provider, quality.label),
-            server = server.name,
-            language = server.language,
-            flag = server.flag,
-            quality = quality.label,
-            qualities = qualities
-        )
-    }
+    val master =
+        playlist?.let { url ->
+            ResolvedEmbed(
+                url = url,
+                headers = headers,
+                provider = provider,
+                server = server.name,
+                language = server.language,
+                flag = server.flag,
+                qualities = qualities
+            )
+        }
+    if (qualities.isEmpty()) return listOfNotNull(master)
+    val discrete =
+        qualities.map { quality ->
+            ResolvedEmbed(
+                url = quality.url,
+                headers = headers,
+                provider = qualityProviderLabel(provider, quality.label),
+                server = server.name,
+                language = server.language,
+                flag = server.flag,
+                quality = quality.label,
+                qualities = qualities
+            )
+        }
+    return listOfNotNull(master) + discrete
 }
 
 private fun uniqueVidyQualities(sources: List<VidySource>): List<StreamQuality> {

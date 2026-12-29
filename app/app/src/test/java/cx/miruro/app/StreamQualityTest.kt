@@ -11,6 +11,7 @@ import cx.miruro.app.data.embed.mimeHintFor
 import cx.miruro.app.data.embed.parseHlsQualities
 import cx.miruro.app.data.embed.parseHlsVariants
 import cx.miruro.app.data.embed.parseJsonQualities
+import cx.miruro.app.data.embed.qualityBitrateLabel
 import cx.miruro.app.data.embed.qualityDisplay
 import cx.miruro.app.data.embed.qualityLabel
 import cx.miruro.app.data.embed.qualityTier
@@ -73,7 +74,7 @@ class StreamQualityTest {
     }
 
     @Test
-    fun hls_metadata_qualities_filter_variants_without_resolution() {
+    fun hls_metadata_qualities_label_variants_without_resolution_by_bitrate() {
         val playlist =
             """
             #EXTM3U
@@ -86,9 +87,10 @@ class StreamQualityTest {
 
         val qualities = parseHlsQualities(playlist, "https://cdn.example/master.m3u8")
 
-        assertEquals(listOf("720p"), qualities.map { it.label })
-        assertEquals(720, qualities.first().height)
-        assertTrue(qualities.first().url.isBlank())
+        assertEquals(listOf("1.0 Mbps", "720p"), qualities.map { it.label })
+        assertEquals(listOf(0, 720), qualities.map { it.height })
+        assertEquals(listOf(1_000_000, 2_000_000), qualities.map { it.bitrate })
+        assertTrue(qualities.all { it.url.isBlank() })
     }
 
     @Test
@@ -103,6 +105,10 @@ class StreamQualityTest {
         assertEquals("1080p · Full HD", qualityDisplay("1080p", 1080))
         assertEquals("4K · Ultra HD", qualityDisplay(qualityLabel(2160), 2160))
         assertNull(qualityTier(360))
+        assertEquals("1.5 Mbps", qualityBitrateLabel(1_500_000))
+        assertEquals("2.0 Mbps", qualityBitrateLabel(2_000_000))
+        assertEquals("900 kbps", qualityBitrateLabel(900_000))
+        assertNull(qualityBitrateLabel(0))
     }
 
     @Test
@@ -405,6 +411,30 @@ class StreamQualityTest {
         assertFalse(mp4.isDash)
         assertTrue(mp4.isProgressive)
         assertEquals(MimeTypes.VIDEO_MP4, MediaSources.media3MimeType(mp4))
+    }
+
+    @Test
+    fun source_supporting_text_omits_auto_quality_entries() {
+        val masterUrl = "https://cdn.example/master.m3u8"
+        val source =
+            ResolvedEmbed(
+                url = masterUrl,
+                headers = emptyMap(),
+                provider = "Main 1 · Nova",
+                server = "Nova",
+                qualities =
+                    listOf(
+                        StreamQuality("Auto", url = masterUrl, height = 0),
+                        StreamQuality("Auto HLS", height = 0),
+                        StreamQuality("720p", height = 720),
+                        StreamQuality("486p", height = 486)
+                    )
+            ).asStream()
+
+        val supporting = sourceSupportingText(source, 0, setOf(masterUrl))
+
+        assertTrue(supporting.contains("720p / 486p"))
+        assertFalse(supporting.contains("Auto"))
     }
 
     @Test

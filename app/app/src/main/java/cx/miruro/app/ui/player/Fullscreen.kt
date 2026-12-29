@@ -6,7 +6,6 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -23,37 +22,29 @@ internal fun Context.findActivity(): Activity? {
 }
 
 /**
- * Immersive playback: hide the system bars and rotate to landscape while [enabled].
- * Always restores the window when the player leaves the screen.
+ * Immersive playback: hide the system bars and rotate to landscape while this stays composed.
+ * Restores the orientation that was requested before playback and the system bars on dispose.
  */
 @Composable
-internal fun FullscreenEffect(enabled: Boolean) {
+internal fun FullscreenEffect() {
     val activity = LocalContext.current.findActivity() ?: return
     val view = LocalView.current
 
-    LaunchedEffect(enabled) {
+    DisposableEffect(activity, view) {
+        val previousOrientation = activity.requestedOrientation
         val window = activity.window
         val controller = WindowCompat.getInsetsController(window, view)
-        if (enabled) {
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-        }
-        activity.requestedOrientation = if (enabled) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-    }
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
-    DisposableEffect(Unit) {
         onDispose {
-            val window = activity.window
-            WindowCompat.getInsetsController(window, view)
-                .show(WindowInsetsCompat.Type.systemBars())
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (!activity.isDestroyed) {
+                WindowCompat.getInsetsController(window, view)
+                    .show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = previousOrientation
+            }
         }
     }
 }

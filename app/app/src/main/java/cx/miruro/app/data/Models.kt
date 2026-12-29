@@ -184,6 +184,9 @@ data class ResolvedStream(
 
 // ---------- local progress ----------
 
+/** Playback at or past this fraction counts as finished for Continue Watching and row replay. */
+internal const val FINISHED_PROGRESS_FRACTION = 0.95f
+
 @Serializable
 data class EpisodeProgress(
     val positionMs: Long = 0L,
@@ -192,6 +195,11 @@ data class EpisodeProgress(
 ) {
     val fraction: Float
         get() = if (durationMs <= 0L) 0f else (positionMs.toFloat() / durationMs).coerceIn(0f, 1f)
+
+    val isFinished: Boolean
+        get() =
+            durationMs > 0L &&
+                positionMs.toFloat() / durationMs >= FINISHED_PROGRESS_FRACTION
 }
 
 @Serializable
@@ -207,7 +215,12 @@ data class ContinueItem(
     val season: Int = 0,
     /** Anime, TV or MOVIE: which section's "Continue watching" row this belongs to. */
     val kind: String = "ANIME"
-)
+) {
+    val isFinished: Boolean
+        get() =
+            durationMs > 0L &&
+                positionMs.toFloat() / durationMs >= FINISHED_PROGRESS_FRACTION
+}
 
 @Serializable
 data class ProgressData(

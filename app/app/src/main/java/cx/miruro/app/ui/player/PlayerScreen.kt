@@ -1,23 +1,33 @@
 package cx.miruro.app.ui.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,10 +39,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -81,6 +95,7 @@ fun PlayerScreen(
         )
     }
     val state by vm.state.collectAsStateWithLifecycle()
+    val pickerState by vm.pickerState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val view = LocalView.current
@@ -95,16 +110,19 @@ fun PlayerScreen(
     val gestures = remember { GestureController(context) }
     val skipper = remember { SkipAutoSkipper() }
     val autoSkipEnabled = remember { autoSkip.settings().introAndOutro }
-    var isFullscreen by remember { mutableStateOf(false) }
     var subtitleStyle by remember { mutableStateOf(styles.subtitleStyle()) }
 
-    BackHandler {
-        if (isFullscreen) isFullscreen = false else onBack()
+    BackHandler { onBack() }
+
+    LaunchedEffect(chrome.openSheet) {
+        if (chrome.openSheet != PlayerSheet.Episodes) vm.onEpisodePickerClosed()
     }
-    FullscreenEffect(isFullscreen)
 
     DisposableEffect(Unit) {
         view.keepScreenOn = true
+        controller.onProgressCheckpoint = { position, duration ->
+            vm.saveProgress(position, duration)
+        }
         controller.attach()
         PlaybackDiagnostics.attach(controller.player)
         controller.onPlaybackFailure = {
@@ -157,8 +175,15 @@ fun PlayerScreen(
         openedSource = streamKey
         openedRevision = state.reopenRevision
         openedSubtitles = stream.subtitles
-        if (switchPlan.resetQuality) {
-            chrome.qualityLabel = null
+        if (
+            shouldResetQualityChoice(
+                newEpisode = newEpisode,
+                sourceSwitched = switchPlan.resetQuality,
+                newStreamUrl = stream.url,
+                choice = chrome.qualityChoice
+            )
+        ) {
+            chrome.qualityChoice = QualityChoice.Auto
             controller.useVideoGroup(null)
         }
         val restore =
@@ -245,9 +270,13 @@ fun PlayerScreen(
         if (state.loading) controller.player.pause()
     }
 
-    // No background playback: leaving the app pauses, and the screen brightness goes back
-    // to the system.
+    // No background playback: leaving the app saves and pauses, and the screen brightness goes
+    // back to the system.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        vm.saveProgress(
+            controller.player.currentPosition,
+            controller.player.duration.coerceAtLeast(0L)
+        )
         controller.player.pause()
         gestures.releaseBrightness()
     }
@@ -263,10 +292,16 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(state.playbackKey) {
+        var lastPosition = Long.MIN_VALUE
+        var lastDuration = Long.MIN_VALUE
         while (true) {
             delay(PROGRESS_SAVE_MILLIS)
-            if (controller.isPlaying) {
-                vm.saveProgress(controller.player.currentPosition, controller.player.duration)
+            val position = controller.player.currentPosition
+            val duration = controller.player.duration.coerceAtLeast(0L)
+            if (position != lastPosition || duration != lastDuration) {
+                lastPosition = position
+                lastDuration = duration
+                vm.saveProgress(position, duration)
             }
         }
     }
@@ -284,12 +319,33 @@ fun PlayerScreen(
             }
     }
 
-    LaunchedEffect(chrome.visible, controller.isPlaying, chrome.openSheet) {
-        // A sheet is a control the viewer is using: the bar behind it must still be there when
-        // they dismiss it.
-        if (chrome.visible && controller.isPlaying && chrome.openSheet == PlayerSheet.None) {
+    LaunchedEffect(
+        chrome.visible,
+        controller.isPlaying,
+        chrome.openSheet,
+        chrome.interactionActive
+    ) {
+        // A sheet or an active chrome control (seek scrub) holds the bar open;
+        // auto-hide starts over once the interaction ends.
+        if (
+            shouldAutoHideChrome(
+                visible = chrome.visible,
+                playing = controller.isPlaying,
+                openSheet = chrome.openSheet,
+                interactionActive = chrome.interactionActive
+            )
+        ) {
             delay(CHROME_TIMEOUT_MILLIS)
-            chrome.visible = false
+            if (
+                shouldAutoHideChrome(
+                    visible = chrome.visible,
+                    playing = controller.isPlaying,
+                    openSheet = chrome.openSheet,
+                    interactionActive = chrome.interactionActive
+                )
+            ) {
+                chrome.visible = false
+            }
         }
     }
 
@@ -362,6 +418,45 @@ fun PlayerScreen(
         }
     }
 
+    val failure =
+        playbackErrorUi(
+            stateError = state.error,
+            controllerError = controller.lastError,
+            hasStream = state.stream != null,
+            optionCount = state.options.size,
+            // Embed episodes can be re-resolved from the player, so retry is always offered.
+            isDirect = false
+        )
+    val showChrome = chrome.visible && failure == null
+    val hasPrevious = vm.hasPreviousEpisode()
+    val hasNext = vm.hasNextEpisode()
+    val navSlots =
+        episodeNavSlots(
+            isTvEmbed = state.isTvEmbed,
+            loading = state.loading,
+            hasPreviousTarget = hasPrevious,
+            hasNextTarget = hasNext
+        )
+    val slidePx = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val loadingCaption =
+        playerLoadingLabel(
+            loading = state.loading,
+            hasStream = state.stream != null,
+            buffering = controller.isBuffering
+        )
+    val reportChromeInteraction: (Boolean) -> Unit = { active ->
+        chrome.interactionActive = active
+        if (active) chrome.visible = true
+    }
+    val qualityActionLabel =
+        qualitySheetModel(
+            groups = controller.videoGroups,
+            currentStream = state.stream,
+            options = state.options,
+            selection = chrome.qualityChoice
+        )
+            .actionLabel
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -390,108 +485,131 @@ fun PlayerScreen(
     ) {
         PlayerSurface(controller, subtitleStyle, chrome.visible, Modifier.fillMaxSize())
 
-        val failure =
-            playbackErrorUi(
-                stateError = state.error,
-                controllerError = controller.lastError,
-                hasStream = state.stream != null,
-                optionCount = state.options.size,
-                // Embed episodes can be re-resolved from the player, so retry is always offered.
-                isDirect = false
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(tween(CHROME_ANIMATION_MILLIS)),
+            exit = fadeOut(tween(CHROME_ANIMATION_MILLIS))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .alpha(if (controller.isPlaying) 1f else 0.5f)
+                    .background(PlayerTokens.VideoGradient)
             )
-
-        if (state.loading && failure == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-            }
         }
 
-        // Hidden chrome still needs a spinner: a seek into an unbuffered spot looks frozen.
-        if (!chrome.visible && controller.isBuffering && state.stream != null && failure == null) {
-            Box(Modifier.align(Alignment.Center)) {
-                CircularProgressIndicator(
-                    color = Color.White.copy(alpha = 0.85f),
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(38.dp)
-                )
-            }
+        // The center transport shows the spinner while chrome is visible; otherwise the loading
+        // caption carries its own spinner here.
+        if (failure == null && loadingCaption != null) {
+            PlayerLoadingOverlay(
+                caption = loadingCaption,
+                showSpinner = !showChrome,
+                modifier =
+                    if (showChrome) {
+                        Modifier.align(Alignment.Center).offset(y = 52.dp)
+                    } else {
+                        Modifier.align(Alignment.Center)
+                    }
+            )
         }
 
-        if (chrome.visible && failure == null) {
-            Box(Modifier.align(Alignment.Center)) {
-                PlayPauseButton(controller)
-            }
-
-            val hasPrevious = vm.hasPreviousEpisode()
-            val hasNext = vm.hasNextEpisode()
-            val navSlots =
-                episodeNavSlots(
-                    isTvEmbed = state.isTvEmbed,
-                    loading = state.loading,
-                    hasPreviousTarget = hasPrevious,
-                    hasNextTarget = hasNext
-                )
-            Box(Modifier.align(Alignment.TopCenter)) {
-                PlayerTopBar(
-                    title = state.title,
-                    episode = state.episode,
-                    provider = state.stream?.provider,
-                    caption = state.caption,
-                    isFullscreen = isFullscreen,
-                    onBack = onBack,
-                    onPreviousEpisode =
-                        if (navSlots.previousEnabled && hasPrevious) {
-                            {
-                                vm.playPrevious(
-                                    context,
-                                    controller.player.currentPosition,
-                                    controller.player.duration.coerceAtLeast(0L)
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    onNextEpisode =
-                        if (navSlots.nextEnabled && hasNext) {
-                            {
-                                vm.playNext(
-                                    context,
-                                    controller.player.currentPosition,
-                                    controller.player.duration.coerceAtLeast(0L)
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    onToggleFullscreen = { isFullscreen = !isFullscreen },
-                    onOpenInfo = onOpenInfo,
-                    showPreviousEpisode = navSlots.showPrevious,
-                    showNextEpisode = navSlots.showNext
-                )
-            }
-
-            Box(Modifier.align(Alignment.BottomCenter)) {
-                PlayerBottomBar(
-                    controller = controller,
-                    chrome = chrome,
-                    hasSources =
-                        state.options.size > 1 ||
-                            state.pendingSources.isNotEmpty() ||
-                            state.unavailableSources.isNotEmpty(),
-                    onOpenSheet = { chrome.openSheet = it }
-                )
-            }
+        AnimatedVisibility(
+            visible = showChrome,
+            enter =
+                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideInVertically(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
+            exit =
+                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideOutVertically(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+        ) {
+            PlayerTopBar(
+                title = state.title,
+                episode = state.episode,
+                provider = state.stream?.provider,
+                caption = state.caption,
+                onBack = onBack,
+                onPreviousEpisode =
+                    if (navSlots.previousEnabled && hasPrevious) {
+                        {
+                            vm.playPrevious(
+                                context,
+                                controller.player.currentPosition,
+                                controller.player.duration.coerceAtLeast(0L)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                onNextEpisode =
+                    if (navSlots.nextEnabled && hasNext) {
+                        {
+                            vm.playNext(
+                                context,
+                                controller.player.currentPosition,
+                                controller.player.duration.coerceAtLeast(0L)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                onOpenInfo = onOpenInfo,
+                showPreviousEpisode = navSlots.showPrevious,
+                showNextEpisode = navSlots.showNext
+            )
         }
 
-        // Above the bottom bar, but outside its auto-hiding block: it outlives the chrome.
-        SkipPill(
-            windows = state.skipTimes,
-            positionMs = { controller.positionMs },
-            onClick = { controller.seekTo(it.endMs) },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 104.dp)
-        )
+        AnimatedVisibility(
+            visible = showChrome,
+            enter =
+                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideInVertically(tween(CHROME_ANIMATION_MILLIS)) { slidePx },
+            exit =
+                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideOutVertically(tween(CHROME_ANIMATION_MILLIS)) { slidePx },
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            PlayerCenterCluster(
+                controller = controller,
+                loading = state.loading,
+                onSeekBack = {
+                    controller.seekBy(-SEEK_STEP_MILLIS)
+                    controller.refreshPosition()
+                },
+                onSeekForward = {
+                    controller.seekBy(SEEK_STEP_MILLIS)
+                    controller.refreshPosition()
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showChrome,
+            enter =
+                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideInVertically(tween(CHROME_ANIMATION_MILLIS)) { slidePx },
+            exit =
+                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideOutVertically(tween(CHROME_ANIMATION_MILLIS)) { slidePx },
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        ) {
+            PlayerBottomBar(
+                controller = controller,
+                chrome = chrome,
+                qualityActionLabel = qualityActionLabel,
+                hasSources =
+                    state.options.size > 1 ||
+                        state.pendingSources.isNotEmpty() ||
+                        state.unavailableSources.isNotEmpty(),
+                showEpisodes = state.showsEpisodePicker(),
+                skipTimes = state.skipTimes,
+                onScrubbingChanged = reportChromeInteraction,
+                onOpenSheet = { sheet ->
+                    if (sheet == PlayerSheet.Episodes) vm.onEpisodePickerOpened()
+                    chrome.openSheet = sheet
+                }
+            )
+        }
 
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             GestureHudOverlay(gestures.hud)
@@ -509,37 +627,52 @@ fun PlayerScreen(
 
         SpeedBoostOverlay(controller.isSpeedBoosted)
 
-        state.sourceNotice?.let { notice ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                Text(
-                    notice,
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier
-                        .padding(bottom = 96.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.75f))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-        }
-
-        val countdown = state.upNextSeconds
-        if (countdown != null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                UpNextCard(
-                    secondsLeft = countdown,
-                    nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
-                    nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
-                    onPlayNow = {
-                        vm.playUpNextNow(
-                            context,
-                            controller.player.currentPosition,
-                            controller.player.duration.coerceAtLeast(0L)
-                        )
-                    },
-                    onCancel = { vm.cancelUpNextCountdown() }
-                )
+        // Shared bottom-end stack: Up Next, sourceNotice and SkipPill never overlap each other.
+        // The chip column sits beside the compact card so the stack stays below the top controls
+        // even in short landscape windows.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.systemBars),
+            contentAlignment = Alignment.BottomEnd
+        ) {
+            val countdown = state.upNextSeconds
+            Row(
+                modifier =
+                    Modifier.padding(
+                        end = 16.dp,
+                        bottom = PlayerDimens.ChipLaneBottomLandscape
+                    ),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
+                    SkipPill(
+                        windows = state.skipTimes,
+                        positionMs = { controller.positionMs },
+                        onClick = { controller.seekTo(it.endMs) }
+                    )
+                }
+                if (countdown != null) {
+                    UpNextCard(
+                        secondsLeft = countdown,
+                        nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
+                        nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
+                        artworkUrl = state.artworkUrl,
+                        onPlayNow = {
+                            vm.playUpNextNow(
+                                context,
+                                controller.player.currentPosition,
+                                controller.player.duration.coerceAtLeast(0L)
+                            )
+                        },
+                        onCancel = { vm.cancelUpNextCountdown() }
+                    )
+                }
             }
         }
 
@@ -582,14 +715,27 @@ fun PlayerScreen(
             vm.select(index, controller.player.currentPosition)
         },
         onSelectQuality = { url ->
-            val index = state.options.indexOfFirst { it.stream.url == url }
-            if (index >= 0) vm.select(index, controller.player.currentPosition)
+            val index = qualitySwitchIndex(state.options, state.selected, state.stream, url)
+            if (index != null) vm.select(index, controller.player.currentPosition)
         },
         style = subtitleStyle,
         onStyleChange = { updated ->
             subtitleStyle = updated
             styles.saveSubtitleStyle(updated)
-        }
+        },
+        pickerState = pickerState,
+        onSelectPickerSeason = vm::selectTvPickerSeason,
+        onRetryPicker = vm::retryEpisodePicker,
+        onSelectPickerEpisode = { season, episode ->
+            vm.selectEpisode(
+                context,
+                season,
+                episode,
+                controller.player.currentPosition,
+                controller.player.duration.coerceAtLeast(0L)
+            )
+        },
+        onEpisodesClosed = vm::onEpisodePickerClosed
     )
 }
 
@@ -607,65 +753,69 @@ private fun PlaybackFailure(
         contentAlignment = Alignment.Center
     ) {
         Column(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .widthIn(max = 360.dp)
+                .clip(PlayerTokens.PanelShape)
+                .background(PlayerTokens.PanelSurface)
+                .padding(horizontal = 16.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Cannot play this episode", color = Color.White)
+            Icon(
+                Icons.Filled.Warning,
+                contentDescription = null,
+                tint = PlayerTokens.Danger,
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                "Cannot play this episode",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
             Text(
                 error.message,
-                color = Color.White.copy(alpha = 0.65f),
-                style = MaterialTheme.typography.bodySmall
+                color = PlayerTokens.IconSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (error.canRetry) TextButton(onClick = onRetry) { Text("Retry") }
-                if (error.canChooseSource) {
-                    TextButton(onClick = onChooseSource) { Text("Choose source") }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (error.canRetry) {
+                    PlayerFlatButton(
+                        label = "Retry",
+                        onClick = onRetry,
+                        color = PlayerTokens.Accent
+                    )
                 }
-                TextButton(onClick = onBack) { Text("Back") }
+                if (error.canChooseSource) {
+                    PlayerFlatButton(
+                        label = "Choose source",
+                        onClick = onChooseSource
+                    )
+                }
+                PlayerFlatButton(
+                    label = "Back",
+                    onClick = onBack,
+                    color = PlayerTokens.IconSecondary
+                )
             }
         }
     }
 }
 
 private const val TICK_MILLIS = 250L
-private const val SEEK_STEP_MILLIS = 10_000L
-private const val SEEK_STEP_SECONDS = 10
 private const val SEEK_FEEDBACK_MILLIS = 700L
 private const val PROGRESS_SAVE_MILLIS = 5_000L
 private const val CHROME_TIMEOUT_MILLIS = 4_000L
+private const val CHROME_ANIMATION_MILLIS = 180
 private const val HUD_TIMEOUT_MILLIS = 800L
 private const val SOURCE_NOTICE_MILLIS = 2_500L
-
-/** Big translucent play/pause in the middle, like every other video app. */
-@Composable
-private fun PlayPauseButton(controller: PlayerController) {
-    Box(
-        modifier = Modifier
-            .size(74.dp)
-            .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.45f))
-            .clickable(onClick = controller::togglePlayPause),
-        contentAlignment = Alignment.Center
-    ) {
-        when {
-            // A stalled decoder is not a paused video: show that it is loading.
-            controller.isBuffering -> CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(34.dp)
-            )
-
-            controller.isPlaying -> PauseGlyph()
-
-            else -> Icon(
-                Icons.Filled.PlayArrow,
-                contentDescription = "Play",
-                tint = Color.White,
-                modifier = Modifier.size(42.dp)
-            )
-        }
-    }
-}
 
 /** Title / subtitle / artwork for the notification-shade media controls. */
 private fun PlayerUiState.mediaMetadata(

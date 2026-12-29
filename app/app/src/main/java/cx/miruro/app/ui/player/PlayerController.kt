@@ -80,6 +80,8 @@ internal class PlayerController(context: Context) {
         private set
     var positionMs by mutableLongStateOf(0L)
         private set
+    var bufferedPositionMs by mutableLongStateOf(0L)
+        private set
     var durationMs by mutableLongStateOf(0L)
         private set
     var videoGroups by mutableStateOf<List<Tracks.Group>>(emptyList())
@@ -114,6 +116,9 @@ internal class PlayerController(context: Context) {
 
     /** Called when playback reaches the end of the current item. */
     var onPlaybackEnded: () -> Unit = {}
+
+    /** Called after a viewer pause or seek so progress can be checkpointed immediately. */
+    var onProgressCheckpoint: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> }
 
     private var selectedSpeed by mutableFloatStateOf(NORMAL_SPEED)
     private var pendingRestore: TrackRestore? = null
@@ -183,6 +188,7 @@ internal class PlayerController(context: Context) {
         restore: TrackRestore? = null
     ) {
         lastError = null
+        bufferedPositionMs = 0L
         restoredAudio = null
         restoredText = null
         pendingRestore = restore
@@ -212,6 +218,7 @@ internal class PlayerController(context: Context) {
     /** Called from a UI ticker; cheap enough to run twice a second. */
     fun refreshPosition() {
         positionMs = player.currentPosition.coerceAtLeast(0L)
+        bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L)
         val reported = player.duration
         if (reported > 0) {
             durationMs = reported
@@ -219,11 +226,22 @@ internal class PlayerController(context: Context) {
     }
 
     fun togglePlayPause() {
-        if (player.isPlaying) player.pause() else player.play()
+        if (player.isPlaying) {
+            player.pause()
+            checkpoint(player.currentPosition)
+        } else {
+            player.play()
+        }
     }
 
     fun seekTo(positionMs: Long) {
-        player.seekTo(positionMs.coerceIn(0L, maxOf(durationMs, 0L)))
+        val target = positionMs.coerceIn(0L, maxOf(durationMs, 0L))
+        player.seekTo(target)
+        checkpoint(target)
+    }
+
+    private fun checkpoint(positionMs: Long) {
+        onProgressCheckpoint(positionMs, player.duration.coerceAtLeast(0L))
     }
 
     fun seekBy(deltaMs: Long) {
@@ -243,7 +261,7 @@ internal class PlayerController(context: Context) {
         player.setPlaybackSpeed(selectedSpeed)
     }
 
-    fun useVideoGroup(group: Tracks.Group?) {
+    fun useVideoGroup(group: Tracks.Group?, trackIndex: Int = 0) {
         player.trackSelectionParameters =
             player.trackSelectionParameters
                 .buildUpon()
@@ -251,7 +269,9 @@ internal class PlayerController(context: Context) {
                     if (group == null) {
                         clearOverridesOfType(C.TRACK_TYPE_VIDEO)
                     } else {
-                        setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+                        setOverrideForType(
+                            TrackSelectionOverride(group.mediaTrackGroup, trackIndex)
+                        )
                     }
                 }.build()
     }

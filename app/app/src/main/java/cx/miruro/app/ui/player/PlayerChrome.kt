@@ -2,18 +2,24 @@ package cx.miruro.app.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,47 +27,40 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Format
-import androidx.media3.common.Tracks
 import cx.miruro.app.data.ResolvedStream
+import cx.miruro.app.data.SkipTime
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.SubtitleStyle
-import cx.miruro.app.data.embed.qualityDisplayLabel
-import cx.miruro.app.data.embed.qualityLabel
-import cx.miruro.app.data.embed.qualityTier
 import cx.miruro.app.data.embed.sourceSupportingText
 import cx.miruro.app.data.embed.unavailableSourceRowLabel
 import cx.miruro.app.data.subtitles.SubtitleLanguages
+import cx.miruro.app.ui.DarkColors
 
 internal enum class PlayerSheet {
     None,
+    Episodes,
     Sources,
     Subtitles,
     SubtitleStyle,
@@ -70,6 +69,14 @@ internal enum class PlayerSheet {
     Speed
 }
 
+/** Chrome auto-hides only while playing, with no sheet open and no active chrome interaction. */
+internal fun shouldAutoHideChrome(
+    visible: Boolean,
+    playing: Boolean,
+    openSheet: PlayerSheet,
+    interactionActive: Boolean
+): Boolean = visible && playing && openSheet == PlayerSheet.None && !interactionActive
+
 /** Transient chrome state: visibility, which sheet is open, chosen tracks. */
 @Stable
 internal class PlayerChromeState(
@@ -77,6 +84,7 @@ internal class PlayerChromeState(
 ) {
     var visible by mutableStateOf(true)
     var openSheet by mutableStateOf(PlayerSheet.None)
+    var interactionActive by mutableStateOf(false)
     var subtitleLanguage by mutableStateOf<String?>(preferredSubtitleLanguage)
 
     /**
@@ -86,7 +94,7 @@ internal class PlayerChromeState(
      */
     var selectedText by mutableStateOf<Pair<String, Int>?>(null)
     var selectedAudio by mutableStateOf<Pair<String, Int>?>(null)
-    var qualityLabel by mutableStateOf<String?>(null)
+    var qualityChoice by mutableStateOf<QualityChoice>(QualityChoice.Auto)
 }
 
 @Composable
@@ -94,11 +102,9 @@ internal fun PlayerTopBar(
     title: String,
     episode: Int,
     provider: String?,
-    isFullscreen: Boolean,
     onBack: () -> Unit,
     onPreviousEpisode: (() -> Unit)?,
     onNextEpisode: (() -> Unit)?,
-    onToggleFullscreen: () -> Unit,
     onOpenInfo: (() -> Unit)?,
     /** Overrides the "EP n" subtitle, for a stream with no episode list behind it. */
     caption: String? = null,
@@ -106,56 +112,86 @@ internal fun PlayerTopBar(
     showPreviousEpisode: Boolean = onPreviousEpisode != null,
     showNextEpisode: Boolean = onNextEpisode != null
 ) {
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent))
-            )
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(top = 6.dp, bottom = 8.dp, start = 6.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .heightIn(min = PlayerDimens.TopScrimLandscape)
+            .background(PlayerTokens.ScrimTop)
     ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
+        val compactBar = topBarIsCompact(maxWidth.value)
+        val startPadding = if (compactBar) 4.dp else 8.dp
+        val endPadding = if (compactBar) 4.dp else 8.dp
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                    )
+                )
+                .padding(start = startPadding, end = endPadding, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compactBar) 2.dp else 4.dp)
+        ) {
+            PlayerFlatIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Back",
-                tint = Color.White
+                onClick = onBack
             )
-        }
 
-        Column(Modifier.weight(1f)) {
-            Text(
-                title.ifBlank { "Now playing" },
-                color = Color.White,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                caption ?: ("EP $episode" + (provider?.let { " · $it" } ?: "")),
-                color = Color.White.copy(alpha = 0.7f),
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = if (compactBar) 0.dp else 2.dp)
+            ) {
+                Text(
+                    title.ifBlank { "Now playing" },
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = if (compactBar) 2 else 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!compactBar) {
+                    Text(
+                        caption ?: ("EP $episode" + (provider?.let { " · $it" } ?: "")),
+                        color = PlayerTokens.IconSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
 
-        if (onOpenInfo != null) {
-            PlayerPill("Info", enabled = true, onClick = onOpenInfo)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compactBar) 0.dp else 2.dp)
+            ) {
+                if (onOpenInfo != null) {
+                    PlayerFlatIconButton(
+                        icon = Icons.Filled.Info,
+                        contentDescription = "Info",
+                        onClick = onOpenInfo
+                    )
+                }
+                if (showPreviousEpisode) {
+                    PlayerFlatIconButton(
+                        icon = PlayerIcons.SkipPrevious,
+                        contentDescription = "Previous episode",
+                        enabled = onPreviousEpisode != null,
+                        onClick = onPreviousEpisode ?: {}
+                    )
+                }
+                if (showNextEpisode) {
+                    PlayerFlatIconButton(
+                        icon = PlayerIcons.SkipNext,
+                        contentDescription = "Next episode",
+                        enabled = onNextEpisode != null,
+                        onClick = onNextEpisode ?: {}
+                    )
+                }
+            }
         }
-        if (showPreviousEpisode) {
-            PlayerPill(
-                "Prev",
-                enabled = onPreviousEpisode != null,
-                onClick =
-                    onPreviousEpisode ?: {}
-            )
-        }
-        if (showNextEpisode) {
-            PlayerPill("Next", enabled = onNextEpisode != null, onClick = onNextEpisode ?: {})
-        }
-        PlayerPill(if (isFullscreen) "Exit" else "Full") { onToggleFullscreen() }
     }
 }
 
@@ -163,40 +199,125 @@ internal fun PlayerTopBar(
 internal fun PlayerBottomBar(
     controller: PlayerController,
     chrome: PlayerChromeState,
+    qualityActionLabel: String,
     hasSources: Boolean,
+    showEpisodes: Boolean,
+    skipTimes: List<SkipTime>,
+    onScrubbingChanged: (Boolean) -> Unit,
     onOpenSheet: (PlayerSheet) -> Unit
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f)))
-            )
-            .padding(bottom = 18.dp, start = 10.dp, end = 10.dp)
+            .heightIn(min = PlayerDimens.BottomScrimLandscape)
+            .background(PlayerTokens.ScrimBottom)
     ) {
-        SeekBar(controller)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(start = 24.dp, end = 24.dp, bottom = 10.dp)
         ) {
-            Spacer(Modifier.weight(1f))
-
-            if (hasSources) {
-                PlayerPill("Source") { onOpenSheet(PlayerSheet.Sources) }
+            PlayerSeekBar(
+                controller = controller,
+                skipTimes = skipTimes,
+                onScrubbingChanged = onScrubbingChanged
+            )
+            Spacer(Modifier.height(4.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compactActions = actionRowIsCompact(maxWidth.value, showEpisodes)
+                val actionScroll = rememberScrollState()
+                val rowModifier =
+                    if (compactActions) {
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(actionScroll)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+                Row(
+                    modifier = rowModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement =
+                        if (compactActions) {
+                            Arrangement.spacedBy(2.dp)
+                        } else {
+                            Arrangement.SpaceBetween
+                        }
+                ) {
+                    if (showEpisodes) {
+                        PlayerFlatAction(
+                            icon = PlayerIcons.Episodes,
+                            label = "Episodes",
+                            contentDescription = "Episodes",
+                            onClick = { onOpenSheet(PlayerSheet.Episodes) },
+                            compact = compactActions
+                        )
+                    }
+                    val speed = formatSpeed(controller.playbackSpeed)
+                    PlayerFlatAction(
+                        icon = PlayerIcons.Speed,
+                        label = "Speed $speed",
+                        contentDescription = "Playback speed $speed",
+                        onClick = { onOpenSheet(PlayerSheet.Speed) },
+                        compact = compactActions
+                    )
+                    if (hasSources) {
+                        PlayerFlatAction(
+                            icon = PlayerIcons.Sources,
+                            label = "Sources",
+                            contentDescription = "Sources",
+                            onClick = { onOpenSheet(PlayerSheet.Sources) },
+                            compact = compactActions
+                        )
+                    }
+                    val subtitlesOff = chrome.subtitleLanguage == null
+                    PlayerFlatAction(
+                        icon =
+                            if (subtitlesOff) {
+                                PlayerIcons.SubtitlesOff
+                            } else {
+                                PlayerIcons.Subtitles
+                            },
+                        label = "Subtitles",
+                        contentDescription = if (subtitlesOff) "Subtitles off" else "Subtitles",
+                        onClick = { onOpenSheet(PlayerSheet.Subtitles) },
+                        compact = compactActions
+                    )
+                    PlayerFlatAction(
+                        icon = PlayerIcons.AudioTrack,
+                        label = "Audio",
+                        contentDescription = "Audio tracks",
+                        onClick = { onOpenSheet(PlayerSheet.Audio) },
+                        compact = compactActions
+                    )
+                    PlayerFlatAction(
+                        icon = PlayerIcons.Quality,
+                        label = qualityActionLabel,
+                        contentDescription = "Quality: $qualityActionLabel",
+                        onClick = { onOpenSheet(PlayerSheet.Quality) },
+                        compact = compactActions
+                    )
+                }
             }
-            PlayerPill(
-                label = if (chrome.subtitleLanguage == null) "CC off" else "CC",
-                muted = chrome.subtitleLanguage == null
-            ) { onOpenSheet(PlayerSheet.Subtitles) }
-            PlayerPill("Audio") { onOpenSheet(PlayerSheet.Audio) }
-            PlayerPill(chrome.qualityLabel ?: "Auto") { onOpenSheet(PlayerSheet.Quality) }
-            PlayerPill(
-                label = "Speed " + formatSpeed(controller.playbackSpeed),
-                muted = controller.playbackSpeed == NORMAL_SPEED
-            ) { onOpenSheet(PlayerSheet.Speed) }
         }
+    }
+}
+
+@Composable
+internal fun PlayerNoticeChip(notice: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(PlayerTokens.ChipShape)
+            .background(PlayerTokens.ScrimChip)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Text(
+            notice,
+            color = PlayerTokens.IconPrimary,
+            style = MaterialTheme.typography.labelMedium
+        )
     }
 }
 
@@ -213,269 +334,301 @@ internal fun PlayerSheets(
     pendingSources: List<String> = emptyList(),
     unavailableSources: List<String> = emptyList(),
     currentStream: ResolvedStream? = null,
-    onSelectQuality: (String) -> Unit = {}
+    onSelectQuality: (String) -> Unit = {},
+    pickerState: EpisodePickerState = EpisodePickerState.Hidden,
+    onSelectPickerSeason: (Int) -> Unit = {},
+    onRetryPicker: () -> Unit = {},
+    onSelectPickerEpisode: (Int, Int) -> Boolean = { _, _ -> false },
+    onEpisodesClosed: () -> Unit = {}
 ) {
     val open = chrome.openSheet
     if (open == PlayerSheet.None) return
 
-    val dismiss = { chrome.openSheet = PlayerSheet.None }
+    val dismiss = {
+        if (chrome.openSheet == PlayerSheet.Episodes) onEpisodesClosed()
+        chrome.openSheet = PlayerSheet.None
+    }
 
-    ModalBottomSheet(
-        onDismissRequest = dismiss,
-        // Always fully expanded: in landscape the partial state leaves too little room to
-        // scroll a long source list.
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        dragHandle = { BottomSheetDefaults.DragHandle() }
-    ) {
-        when (open) {
-            PlayerSheet.Sources -> SheetContent("Sources") {
-                val availableUrls = options.mapTo(HashSet()) { it.stream.url }
-                options.forEachIndexed { index, option ->
-                    SheetRow(
-                        label = option.label,
-                        supporting =
-                            sourceSupportingText(
-                                option.stream,
-                                option.subtitleCount,
-                                availableUrls
-                            ),
-                        selected = index == selectedSource,
-                        onClick = {
-                            onSelectSource(index)
-                            dismiss()
-                        }
-                    )
-                }
-                pendingSources.forEach { label ->
-                    SheetRow(
-                        label = label,
-                        supporting = "Resolving sources…",
-                        selected = false,
-                        enabled = false,
-                        onClick = {}
-                    )
-                }
-                unavailableSources.forEach { label ->
-                    SheetRow(
-                        label = unavailableSourceRowLabel(label),
-                        supporting = "No working source",
-                        selected = false,
-                        enabled = false,
-                        onClick = {}
-                    )
-                }
-            }
+    // The player is always a dark cinema surface; force the dark scheme so a light system theme
+    // cannot flash a pale sheet over the video.
+    MaterialTheme(colorScheme = DarkColors) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = dismiss,
+            sheetState = sheetState,
+            containerColor = PlayerTokens.SheetSurface,
+            contentColor = DarkColors.onSurface,
+            scrimColor = Color.Black.copy(alpha = 0.55f),
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
+            when (open) {
+                PlayerSheet.Episodes -> EpisodePickerContent(
+                    state = pickerState,
+                    onSelectSeason = onSelectPickerSeason,
+                    onRetry = onRetryPicker,
+                    onSelectEpisode = { season, episode ->
+                        if (onSelectPickerEpisode(season, episode)) dismiss()
+                    }
+                )
 
-            PlayerSheet.Subtitles -> SheetContent("Subtitles") {
-                val activeLanguage =
-                    chrome.subtitleLanguage?.let { language ->
-                        val available =
-                            controller.textGroups.flatMap { group ->
-                                (0 until group.length).mapNotNull { index ->
-                                    group.getTrackFormat(index).language
-                                }
+                PlayerSheet.Sources -> SheetContent("Sources") {
+                    val availableUrls = options.mapTo(HashSet()) { it.stream.url }
+                    options.forEachIndexed { index, option ->
+                        SheetRow(
+                            label = option.label,
+                            supporting =
+                                sourceSupportingText(
+                                    option.stream,
+                                    option.subtitleCount,
+                                    availableUrls
+                                ),
+                            selected = index == selectedSource,
+                            onClick = {
+                                onSelectSource(index)
+                                dismiss()
                             }
-                        SubtitleLanguages.chooseLanguage(available, language)
+                        )
                     }
-                SheetRow(
-                    label = "Subtitle style",
-                    supporting = "${style.size} · ${style.color} · ${style.background} background",
-                    selected = false,
-                    onClick = { chrome.openSheet = PlayerSheet.SubtitleStyle }
-                )
-                SheetRow(
-                    label = "Off",
-                    selected = chrome.subtitleLanguage == null,
-                    onClick = {
-                        chrome.subtitleLanguage = null
-                        chrome.selectedText = null
-                        controller.useTextGroup(null)
-                        dismiss()
-                    }
-                )
-                if (controller.textGroups.isEmpty()) {
-                    SheetRow(label = "No subtitles in this source", selected = false) {}
-                }
-                controller.textGroups.forEach { group ->
-                    (0 until group.length).forEach { index ->
-                        val format = group.getTrackFormat(index)
-                        val label = subtitleLabel(format)
+                    pendingSources.forEach { label ->
                         SheetRow(
                             label = label,
-                            supporting = format.language,
-                            selected =
-                                chrome.selectedText?.let { (groupId, picked) ->
-                                    group.mediaTrackGroup.id == groupId && picked == index
-                                } ?: (
-                                    activeLanguage != null &&
-                                        SubtitleLanguages.matches(
-                                            format.language,
-                                            activeLanguage
-                                        )
-                                    ),
-                            onClick = {
-                                chrome.subtitleLanguage =
-                                    SubtitleLanguages.normalize(format.language)
-                                        ?: format.language?.takeIf { it.isNotBlank() }
-                                        ?: label
-                                chrome.selectedText = group.mediaTrackGroup.id to index
-                                controller.useTextGroup(group, index)
-                                dismiss()
-                            }
+                            supporting = "Resolving sources…",
+                            selected = false,
+                            enabled = false,
+                            onClick = {}
+                        )
+                    }
+                    unavailableSources.forEach { label ->
+                        SheetRow(
+                            label = unavailableSourceRowLabel(label),
+                            supporting = "No working source",
+                            selected = false,
+                            enabled = false,
+                            onClick = {}
                         )
                     }
                 }
-            }
 
-            PlayerSheet.SubtitleStyle -> SheetContent("Subtitle style") {
-                SectionLabel("Size")
-                listOf("S", "M", "L", "XL").forEach { size ->
+                PlayerSheet.Subtitles -> SheetContent("Subtitles") {
+                    val activeLanguage =
+                        chrome.subtitleLanguage?.let { language ->
+                            val available =
+                                controller.textGroups.flatMap { group ->
+                                    (0 until group.length).mapNotNull { index ->
+                                        group.getTrackFormat(index).language
+                                    }
+                                }
+                            SubtitleLanguages.chooseLanguage(available, language)
+                        }
                     SheetRow(
-                        label = size,
-                        selected = style.size == size,
-                        onClick = { onStyleChange(style.copy(size = size)) }
+                        label = "Subtitle style",
+                        supporting =
+                            "${style.size} · ${style.color} · " +
+                                "${style.background} background",
+                        selected = false,
+                        onClick = { chrome.openSheet = PlayerSheet.SubtitleStyle }
                     )
-                }
-                SectionLabel("Colour")
-                listOf("White", "Yellow", "Cyan").forEach { color ->
                     SheetRow(
-                        label = color,
-                        selected = style.color == color,
-                        onClick = { onStyleChange(style.copy(color = color)) }
+                        label = "Off",
+                        selected = chrome.subtitleLanguage == null,
+                        onClick = {
+                            chrome.subtitleLanguage = null
+                            chrome.selectedText = null
+                            controller.useTextGroup(null)
+                            dismiss()
+                        }
                     )
+                    if (controller.textGroups.isEmpty()) {
+                        SheetRow(label = "No subtitles in this source", selected = false) {}
+                    }
+                    controller.textGroups.forEach { group ->
+                        (0 until group.length).forEach { index ->
+                            val format = group.getTrackFormat(index)
+                            val label = subtitleLabel(format)
+                            SheetRow(
+                                label = label,
+                                supporting = format.language,
+                                selected =
+                                    chrome.selectedText?.let { (groupId, picked) ->
+                                        group.mediaTrackGroup.id == groupId && picked == index
+                                    } ?: (
+                                        activeLanguage != null &&
+                                            SubtitleLanguages.matches(
+                                                format.language,
+                                                activeLanguage
+                                            )
+                                        ),
+                                onClick = {
+                                    chrome.subtitleLanguage =
+                                        SubtitleLanguages.normalize(format.language)
+                                            ?: format.language?.takeIf { it.isNotBlank() }
+                                            ?: label
+                                    chrome.selectedText = group.mediaTrackGroup.id to index
+                                    controller.useTextGroup(group, index)
+                                    dismiss()
+                                }
+                            )
+                        }
+                    }
                 }
-                SectionLabel("Background")
-                listOf("None", "Dim", "Solid").forEach { background ->
-                    SheetRow(
-                        label = background,
-                        selected = style.background == background,
-                        onClick = { onStyleChange(style.copy(background = background)) }
-                    )
-                }
-                SectionLabel("Outline")
-                listOf(true to "On", false to "Off").forEach { (value, label) ->
-                    SheetRow(
-                        label = label,
-                        selected = style.outline == value,
-                        onClick = { onStyleChange(style.copy(outline = value)) }
-                    )
-                }
-            }
 
-            PlayerSheet.Audio -> SheetContent("Audio") {
-                if (controller.audioGroups.isEmpty()) {
-                    SheetRow(label = "No audio tracks in this source", selected = false) {}
-                }
-                controller.audioGroups.forEach { group ->
-                    (0 until group.length).forEach { index ->
-                        val format = group.getTrackFormat(index)
+                PlayerSheet.SubtitleStyle -> SheetContent("Subtitle style") {
+                    SectionLabel("Size")
+                    listOf("S", "M", "L", "XL").forEach { size ->
                         SheetRow(
-                            label = audioLabel(format.language, format.label),
-                            supporting = format.language,
-                            selected =
-                                chrome.selectedAudio?.let { (groupId, picked) ->
-                                    group.mediaTrackGroup.id == groupId && picked == index
-                                } ?: false,
-                            onClick = {
-                                chrome.selectedAudio = group.mediaTrackGroup.id to index
-                                controller.useAudioGroup(group, index)
-                                dismiss()
-                            }
+                            label = size,
+                            selected = style.size == size,
+                            onClick = { onStyleChange(style.copy(size = size)) }
+                        )
+                    }
+                    SectionLabel("Colour")
+                    listOf("White", "Yellow", "Cyan").forEach { color ->
+                        SheetRow(
+                            label = color,
+                            selected = style.color == color,
+                            onClick = { onStyleChange(style.copy(color = color)) }
+                        )
+                    }
+                    SectionLabel("Background")
+                    listOf("None", "Dim", "Solid").forEach { background ->
+                        SheetRow(
+                            label = background,
+                            selected = style.background == background,
+                            onClick = { onStyleChange(style.copy(background = background)) }
+                        )
+                    }
+                    SectionLabel("Outline")
+                    listOf(true to "On", false to "Off").forEach { (value, label) ->
+                        SheetRow(
+                            label = label,
+                            selected = style.outline == value,
+                            onClick = { onStyleChange(style.copy(outline = value)) }
                         )
                     }
                 }
-            }
 
-            PlayerSheet.Quality -> SheetContent("Quality") {
-                SheetRow(
-                    label = "Auto",
-                    supporting = "Adapts to your connection",
-                    selected = chrome.qualityLabel == null,
-                    onClick = {
-                        chrome.qualityLabel = null
-                        controller.useVideoGroup(null)
-                        dismiss()
+                PlayerSheet.Audio -> SheetContent("Audio") {
+                    if (controller.audioGroups.isEmpty()) {
+                        SheetRow(label = "No audio tracks in this source", selected = false) {}
                     }
-                )
-                val availableUrls = options.mapTo(HashSet()) { it.stream.url }
-                val serverQualities = currentStream?.qualities.orEmpty().filter {
-                    it.url.isNotBlank() && it.url in availableUrls
+                    controller.audioGroups.forEach { group ->
+                        (0 until group.length).forEach { index ->
+                            val format = group.getTrackFormat(index)
+                            SheetRow(
+                                label = audioLabel(format.language, format.label),
+                                supporting = format.language,
+                                selected =
+                                    chrome.selectedAudio?.let { (groupId, picked) ->
+                                        group.mediaTrackGroup.id == groupId && picked == index
+                                    } ?: false,
+                                onClick = {
+                                    chrome.selectedAudio = group.mediaTrackGroup.id to index
+                                    controller.useAudioGroup(group, index)
+                                    dismiss()
+                                }
+                            )
+                        }
+                    }
                 }
-                if (serverQualities.isNotEmpty()) {
-                    val selectedUrl = options.getOrNull(selectedSource)?.stream?.url
-                    SectionLabel("Server resolutions")
-                    serverQualities.forEach { quality ->
+
+                PlayerSheet.Quality -> SheetContent("Quality") {
+                    val model =
+                        qualitySheetModel(
+                            groups = controller.videoGroups,
+                            currentStream = currentStream,
+                            options = options,
+                            selection = chrome.qualityChoice
+                        )
+                    if (model.showAuto) {
                         SheetRow(
-                            label = qualityDisplayLabel(quality.label, quality.height),
-                            selected = selectedUrl == quality.url,
+                            label = "Auto",
+                            supporting = "Adapts to your connection",
+                            selected = model.autoSelected,
                             onClick = {
-                                chrome.qualityLabel = null
+                                chrome.qualityChoice = QualityChoice.Auto
                                 controller.useVideoGroup(null)
-                                onSelectQuality(quality.url)
+                                model.masterUrl
+                                    ?.takeIf { it != currentStream?.url }
+                                    ?.let(onSelectQuality)
+                                dismiss()
+                            }
+                        )
+                    }
+                    model.options.forEach { option ->
+                        SheetRow(
+                            label = option.displayLabel,
+                            supporting = option.supporting,
+                            selected = option.selected,
+                            onClick = {
+                                val target = option.track
+                                val group =
+                                    target?.let { track ->
+                                        controller.videoGroups.firstOrNull {
+                                            it.mediaTrackGroup.id == track.groupId
+                                        }
+                                    }
+                                when {
+                                    target != null &&
+                                        group != null &&
+                                        target.trackIndex in 0 until group.length -> {
+                                        chrome.qualityChoice =
+                                            QualityChoice.Track(
+                                                groupId = target.groupId,
+                                                trackIndex = target.trackIndex,
+                                                label = option.label,
+                                                height = option.height
+                                            )
+                                        controller.useVideoGroup(group, target.trackIndex)
+                                    }
+
+                                    !option.url.isNullOrBlank() -> {
+                                        chrome.qualityChoice =
+                                            QualityChoice.Url(option.url, option.label)
+                                        controller.useVideoGroup(null)
+                                        onSelectQuality(option.url)
+                                    }
+                                }
                                 dismiss()
                             }
                         )
                     }
                 }
-                controller.videoGroups.forEach { group ->
-                    val format = group.getTrackFormat(0)
-                    val label = videoLabel(format)
-                    val supporting =
-                        listOfNotNull(
-                            format.height
-                                .takeIf { it > 0 }
-                                ?.let { qualityTier(it) },
-                            format.bitrate
-                                .takeIf { it > 0 }
-                                ?.let { "${it / 1000} kbps" }
+
+                PlayerSheet.Speed -> SheetContent("Speed") {
+                    PLAYBACK_SPEEDS.forEach { speed ->
+                        SheetRow(
+                            label = formatSpeed(speed),
+                            supporting = if (speed == NORMAL_SPEED) "Normal" else null,
+                            selected = controller.playbackSpeed == speed,
+                            onClick = {
+                                controller.playbackSpeed = speed
+                                dismiss()
+                            }
                         )
-                            .joinToString(" · ")
-                            .takeIf { it.isNotBlank() }
-                    SheetRow(
-                        label = label,
-                        supporting = supporting,
-                        selected = chrome.qualityLabel == label,
-                        onClick = {
-                            chrome.qualityLabel = label
-                            controller.useVideoGroup(group)
-                            dismiss()
-                        }
-                    )
+                    }
                 }
-            }
 
-            PlayerSheet.Speed -> SheetContent("Speed") {
-                PLAYBACK_SPEEDS.forEach { speed ->
-                    SheetRow(
-                        label = formatSpeed(speed),
-                        supporting = if (speed == NORMAL_SPEED) "Normal" else null,
-                        selected = controller.playbackSpeed == speed,
-                        onClick = {
-                            controller.playbackSpeed = speed
-                            dismiss()
-                        }
-                    )
-                }
+                PlayerSheet.None -> Unit
             }
-
-            PlayerSheet.None -> Unit
         }
     }
 }
 
 @Composable
 private fun SheetContent(title: String, content: @Composable ColumnScope.() -> Unit) {
+    val maxHeight = sheetMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
     Column(
         Modifier
             .fillMaxWidth()
+            .heightIn(max = maxHeight)
             .verticalScroll(rememberScrollState())
     ) {
         Text(
             title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp)
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
         )
         Column(content = content)
         Spacer(Modifier.height(28.dp))
@@ -493,8 +646,12 @@ private fun SheetRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) PlayerTokens.SheetSelected else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 13.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
@@ -527,111 +684,6 @@ private fun SheetRow(
     }
 }
 
-/** Small translucent pill used for every control in the chrome. */
-@Composable
-internal fun PlayerPill(
-    label: String,
-    enabled: Boolean = true,
-    muted: Boolean = false,
-    onClick: () -> Unit
-) {
-    val interaction =
-        if (enabled) {
-            Modifier.clickable(onClick = onClick)
-        } else {
-            Modifier.pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        event.changes.forEach { it.consume() }
-                    }
-                }
-            }
-        }
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color.White.copy(alpha = if (enabled) 0.10f else 0.04f))
-            .then(interaction)
-            .padding(horizontal = 9.dp, vertical = 7.dp)
-    ) {
-        Text(
-            label,
-            color = Color.White.copy(
-                alpha = if (muted) {
-                    0.55f
-                } else if (enabled) {
-                    0.95f
-                } else {
-                    0.3f
-                }
-            ),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun SeekBar(controller: PlayerController) {
-    var isScrubbing by remember { mutableStateOf(false) }
-    var scrubFraction by remember { mutableFloatStateOf(0f) }
-
-    val fraction = when {
-        isScrubbing -> scrubFraction
-        controller.durationMs > 0 -> controller.positionMs.toFloat() / controller.durationMs
-        else -> 0f
-    }
-
-    Row(
-        modifier = Modifier.padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            formatPlaybackTime(controller.positionMs),
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall
-        )
-        Slider(
-            value = fraction.coerceIn(0f, 1f),
-            onValueChange = {
-                isScrubbing = true
-                scrubFraction = it
-            },
-            onValueChangeFinished = {
-                controller.seekTo((scrubFraction * controller.durationMs).toLong())
-                isScrubbing = false
-            },
-            modifier = Modifier
-                .weight(1f)
-                .padding(horizontal = 10.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-            )
-        )
-        Text(
-            formatPlaybackTime(controller.durationMs),
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall
-        )
-    }
-}
-
-@Composable
-internal fun PauseGlyph() {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        repeat(2) {
-            Box(
-                Modifier
-                    .size(width = 5.dp, height = 22.dp)
-                    .background(Color.White, RoundedCornerShape(1.dp))
-            )
-        }
-    }
-}
-
 private fun subtitleLabel(format: Format): String =
     SubtitleLanguages.cleanLabel(format.language, format.label)
 
@@ -640,9 +692,6 @@ internal fun audioLabel(language: String?, label: String?): String =
 
 /** Readable name for two- and three-letter codes; null when the code is unknown. */
 internal fun languageName(code: String?): String? = SubtitleLanguages.displayName(code)
-
-private fun videoLabel(format: Format): String =
-    format.height.takeIf { it > 0 }?.let { qualityLabel(it) } ?: format.label ?: "Track"
 
 @Composable
 private fun SectionLabel(text: String) {

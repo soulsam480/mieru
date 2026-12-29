@@ -15,3 +15,11 @@ internal fun formatPlaybackTime(millis: Long): String {
         "%d:%02d".format(minutes, seconds)
     }
 }
+
+/** Remaining time as "-34:22", clamped at the end and when the duration is unknown. */
+internal fun formatRemainingTime(positionMs: Long, durationMs: Long): String {
+    val total = durationMs.coerceAtLeast(0L)
+    val position = positionMs.coerceIn(0L, total)
+    val remaining = (total - position).coerceAtLeast(0L)
+    return "-" + formatPlaybackTime(remaining)
+}

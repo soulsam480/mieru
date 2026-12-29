@@ -2,6 +2,7 @@ package cx.miruro.app.ui.player
 
 import android.content.Context
 import android.media.AudioManager
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -10,11 +11,13 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,6 +49,13 @@ internal enum class ScreenZone { Left, Center, Right }
 /** "−10s" / "+10s" feedback after a double tap. */
 internal data class SeekFeedback(val seconds: Int)
 
+internal const val MIN_BRIGHTNESS = 0.02f
+private const val DEFAULT_BRIGHTNESS = 0.5f
+
+/** Normalises the system 0..255 screen brightness setting to the per-window 0..1 range. */
+internal fun brightnessFromSystemLevel(level: Int): Float =
+    (level.coerceIn(0, 255) / 255f).coerceIn(MIN_BRIGHTNESS, 1f)
+
 /**
  * Netflix-style screen gestures: drag up/down on the left third for brightness, on the right
  * third for volume. Brightness is per-window (it never touches the system setting).
@@ -55,15 +65,23 @@ internal class GestureController(context: Context) {
 
     private val activity = context.findActivity()
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val windowBrightnessOverride =
+        activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f }
+    private val systemBrightness =
+        runCatching {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+        }
+            .getOrNull()
+            ?.let(::brightnessFromSystemLevel)
 
     var hud by mutableStateOf<GestureHud?>(null)
         private set
     var seekFeedback by mutableStateOf<SeekFeedback?>(null)
         private set
+    private var brightness: Float =
+        windowBrightnessOverride ?: systemBrightness ?: DEFAULT_BRIGHTNESS
 
     private var dragEdge = DragEdge.None
-    private var brightness = activity?.window?.attributes?.screenBrightness
-        ?.takeIf { it >= 0f } ?: DEFAULT_BRIGHTNESS
 
     fun beginDrag(x: Float, screenWidth: Float) {
         dragEdge = when {
@@ -100,17 +118,27 @@ internal class GestureController(context: Context) {
 
     /** Give the brightness back to the system. Leaving our override in place dims the whole app. */
     fun releaseBrightness() {
-        val window = activity?.window ?: return
-        window.attributes =
-            window.attributes.apply {
-                screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            }
+        activity?.window?.let { window ->
+            window.attributes =
+                window.attributes.apply {
+                    screenBrightness =
+                        android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+        }
+        brightness = systemBrightness ?: DEFAULT_BRIGHTNESS
+        if (hud?.kind == GestureKind.Brightness) hud = null
     }
 
     private fun adjustBrightness(deltaFraction: Float) {
-        val window = activity?.window ?: return
-        brightness = (brightness + deltaFraction).coerceIn(MIN_BRIGHTNESS, 1f)
-        window.attributes = window.attributes.apply { screenBrightness = brightness }
+        applyBrightness(brightness + deltaFraction)
+    }
+
+    private fun applyBrightness(value: Float) {
+        brightness = value.coerceIn(MIN_BRIGHTNESS, 1f)
+        activity?.window?.let { window ->
+            window.attributes =
+                window.attributes.apply { screenBrightness = brightness }
+        }
         hud = GestureHud(GestureKind.Brightness, brightness)
     }
 
@@ -122,11 +150,6 @@ internal class GestureController(context: Context) {
         val target = (current + deltaFraction * maximum).roundToInt().coerceIn(0, maximum)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
         hud = GestureHud(GestureKind.Volume, target.toFloat() / maximum)
-    }
-
-    private companion object {
-        const val DEFAULT_BRIGHTNESS = 0.5f
-        const val MIN_BRIGHTNESS = 0.02f
     }
 }
 
@@ -191,6 +214,8 @@ private fun Modifier.playerGestureModifier(
     .pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            // A child control (seek bar, chrome button) already consumed this press: not a hold.
+            if (down.isConsumed) return@awaitEachGesture
 
             // Wait out the platform long-press timeout while the finger stays put. A lift, a
             // drag or a consumed gesture ends the wait before the timeout and is not a hold.
@@ -202,6 +227,7 @@ private fun Modifier.playerGestureModifier(
                     still =
                         change != null &&
                         change.pressed &&
+                        !change.isConsumed &&
                         (change.position - down.position).getDistance() <=
                         viewConfiguration.touchSlop
                 }
@@ -228,7 +254,8 @@ internal fun GestureHudOverlay(hud: GestureHud?) {
         Column(
             modifier = Modifier
                 .width(190.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(PlayerTokens.ChipShape)
+                .background(PlayerTokens.ScrimChip)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -245,7 +272,7 @@ internal fun GestureHudOverlay(hud: GestureHud?) {
             LinearProgressIndicator(
                 progress = { hud.fraction.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
+                color = PlayerTokens.Accent,
                 trackColor = Color.White.copy(alpha = 0.25f)
             )
         }
@@ -263,7 +290,8 @@ internal fun SeekFeedbackOverlay(feedback: SeekFeedback?, alignment: Alignment) 
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                .clip(PlayerTokens.ChipShape)
+                .background(PlayerTokens.ScrimChip)
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         )
     }
@@ -274,16 +302,22 @@ internal fun SeekFeedbackOverlay(feedback: SeekFeedback?, alignment: Alignment) 
 internal fun SpeedBoostOverlay(boosted: Boolean) {
     if (!boosted) return
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(top = 72.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
         Text(
             "2× speed",
             color = Color.White,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
-                .padding(top = 72.dp)
-                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-                .padding(horizontal = 14.dp, vertical = 7.dp)
+                .clip(PlayerTokens.ChipShape)
+                .background(PlayerTokens.ScrimChip)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         )
     }
 }

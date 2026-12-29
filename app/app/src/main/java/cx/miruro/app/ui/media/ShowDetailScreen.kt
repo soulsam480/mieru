@@ -33,6 +33,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -52,9 +53,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
+import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.WatchlistItem
 import cx.miruro.app.data.WatchlistStore
 import cx.miruro.app.data.embed.EmbedResolver
@@ -78,6 +82,7 @@ fun ShowDetailScreen(
     mediaId: String,
     kind: MediaKind,
     fallbackTitle: String,
+    progress: ProgressStore,
     watchlist: WatchlistStore,
     shareBase: String,
     onBack: () -> Unit,
@@ -86,11 +91,12 @@ fun ShowDetailScreen(
 ) {
     val vm: ShowDetailViewModel =
         viewModel(key = "media-detail-${kind.name}-$mediaId") {
-            ShowDetailViewModel(api, kind)
+            ShowDetailViewModel(api, kind, progress)
         }
 
     LaunchedEffect(mediaId) { vm.load(mediaId) }
     val state by vm.state.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshProgress() }
     val context = androidx.compose.ui.platform.LocalContext.current
     val detail = state.detail
 
@@ -320,13 +326,15 @@ fun ShowDetailScreen(
                             else -> items(displayEpisodes, key = { it.number }) { episode ->
                                 EpisodeRow(
                                     episode = episode,
+                                    fraction = state.watched[episode.number]?.fraction,
                                     enabled = !state.resolving,
                                     loading = state.resolvingEpisode == episode.number,
                                     onPlay = {
                                         vm.resolvePlayback(
                                             context,
                                             state.selectedSeason ?: 1,
-                                            episode.number
+                                            episode.number,
+                                            resumeStartMs(state.watched, episode.number)
                                         )
                                     }
                                 )
@@ -488,6 +496,7 @@ private fun SeasonChips(seasons: List<SeasonInfo>, selected: Int?, onSelect: (In
 @Composable
 private fun EpisodeRow(
     episode: MediaEpisode,
+    fraction: Float?,
     enabled: Boolean,
     loading: Boolean,
     onPlay: () -> Unit
@@ -550,6 +559,18 @@ private fun EpisodeRow(
                     sub,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            val barFraction = fraction?.takeIf { it > 0.01f }
+            if (barFraction != null) {
+                Spacer(Modifier.height(5.dp))
+                LinearProgressIndicator(
+                    progress = { barFraction.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             }
         }
