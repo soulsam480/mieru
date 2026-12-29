@@ -3,7 +3,6 @@ package cx.miruro.app.ui.player
 import android.content.Context
 import android.media.AudioManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -18,13 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +49,24 @@ internal enum class ScreenZone { Left, Center, Right }
 /** "−10s" / "+10s" feedback after a double tap. */
 internal data class SeekFeedback(val seconds: Int)
 
+internal const val MIN_BRIGHTNESS = 0.02f
+private const val DEFAULT_BRIGHTNESS = 0.5f
+
+/** Maps the vertical rail fraction (0 bottom, 1 top) to the per-window brightness value. */
+internal fun brightnessForFraction(fraction: Float): Float =
+    MIN_BRIGHTNESS + (1f - MIN_BRIGHTNESS) * fraction.coerceIn(0f, 1f)
+
+/** Maps a per-window brightness value back to the rail fraction (0..1). */
+internal fun brightnessFraction(brightness: Float): Float =
+    ((brightness.coerceIn(MIN_BRIGHTNESS, 1f) - MIN_BRIGHTNESS) / (1f - MIN_BRIGHTNESS))
+        .coerceIn(0f, 1f)
+
+/** Fraction for a vertical pointer [y] on a rail of [height] with [insetPx] track ends. */
+internal fun brightnessFractionForY(y: Float, height: Float, insetPx: Float): Float {
+    val trackHeight = (height - insetPx * 2f).coerceAtLeast(1f)
+    return (1f - (y - insetPx) / trackHeight).coerceIn(0f, 1f)
+}
+
 /**
  * Netflix-style screen gestures: drag up/down on the left third for brightness, on the right
  * third for volume. Brightness is per-window (it never touches the system setting).
@@ -64,10 +81,12 @@ internal class GestureController(context: Context) {
         private set
     var seekFeedback by mutableStateOf<SeekFeedback?>(null)
         private set
+    var brightness by mutableFloatStateOf(
+        activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: DEFAULT_BRIGHTNESS
+    )
+        private set
 
     private var dragEdge = DragEdge.None
-    private var brightness = activity?.window?.attributes?.screenBrightness
-        ?.takeIf { it >= 0f } ?: DEFAULT_BRIGHTNESS
 
     fun beginDrag(x: Float, screenWidth: Float) {
         dragEdge = when {
@@ -111,10 +130,21 @@ internal class GestureController(context: Context) {
             }
     }
 
+    /** Applies the same per-window brightness as the left-third drag from the visible rail. */
+    fun setBrightnessFraction(fraction: Float) {
+        applyBrightness(brightnessForFraction(fraction))
+    }
+
     private fun adjustBrightness(deltaFraction: Float) {
-        val window = activity?.window ?: return
-        brightness = (brightness + deltaFraction).coerceIn(MIN_BRIGHTNESS, 1f)
-        window.attributes = window.attributes.apply { screenBrightness = brightness }
+        applyBrightness(brightness + deltaFraction)
+    }
+
+    private fun applyBrightness(value: Float) {
+        brightness = value.coerceIn(MIN_BRIGHTNESS, 1f)
+        activity?.window?.let { window ->
+            window.attributes =
+                window.attributes.apply { screenBrightness = brightness }
+        }
         hud = GestureHud(GestureKind.Brightness, brightness)
     }
 
@@ -126,11 +156,6 @@ internal class GestureController(context: Context) {
         val target = (current + deltaFraction * maximum).roundToInt().coerceIn(0, maximum)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
         hud = GestureHud(GestureKind.Volume, target.toFloat() / maximum)
-    }
-
-    private companion object {
-        const val DEFAULT_BRIGHTNESS = 0.5f
-        const val MIN_BRIGHTNESS = 0.02f
     }
 }
 
@@ -235,9 +260,8 @@ internal fun GestureHudOverlay(hud: GestureHud?) {
         Column(
             modifier = Modifier
                 .width(190.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(PlayerTokens.GlassSurface)
-                .border(1.dp, PlayerTokens.GlassBorder, RoundedCornerShape(16.dp))
+                .clip(PlayerTokens.ChipShape)
+                .background(PlayerTokens.ScrimChip)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -272,9 +296,8 @@ internal fun SeekFeedbackOverlay(feedback: SeekFeedback?, alignment: Alignment) 
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(PlayerTokens.GlassSurfaceStrong)
-                .border(1.dp, PlayerTokens.GlassBorder, RoundedCornerShape(50))
+                .clip(PlayerTokens.ChipShape)
+                .background(PlayerTokens.ScrimChip)
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         )
     }
@@ -298,9 +321,8 @@ internal fun SpeedBoostOverlay(boosted: Boolean) {
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(PlayerTokens.GlassSurfaceStrong)
-                .border(1.dp, PlayerTokens.GlassBorder, RoundedCornerShape(50))
+                .clip(PlayerTokens.ChipShape)
+                .background(PlayerTokens.ScrimChip)
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         )
     }

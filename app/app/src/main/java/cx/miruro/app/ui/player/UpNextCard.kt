@@ -1,7 +1,6 @@
 package cx.miruro.app.ui.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,9 +56,8 @@ internal fun UpNextCard(
     Box(
         modifier = modifier
             .widthIn(max = 340.dp)
-            .clip(PlayerTokens.CardShape)
-            .background(PlayerTokens.GlassSurfaceStrong)
-            .border(1.dp, PlayerTokens.GlassBorder, PlayerTokens.CardShape)
+            .clip(PlayerTokens.PanelShape)
+            .background(PlayerTokens.PanelSurface)
             .padding(cardPadding)
     ) {
         Column {
@@ -141,18 +139,18 @@ internal fun UpNextCard(
             Spacer(Modifier.height(sectionSpacing))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PlayerPillButton(
+                PlayerFlatButton(
                     label = "Play now",
                     onClick = onPlayNow,
-                    tone = PlayerButtonTone.Light
+                    color = PlayerTokens.Accent
                 )
-                PlayerPillButton(
+                PlayerFlatButton(
                     label = "Cancel",
                     onClick = onCancel,
-                    tone = PlayerButtonTone.Glass
+                    color = PlayerTokens.IconSecondary
                 )
             }
         }

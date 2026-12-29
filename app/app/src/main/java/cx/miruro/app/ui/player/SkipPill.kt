@@ -42,26 +42,26 @@ internal fun SkipPill(
     Row(
         modifier = modifier
             .heightIn(min = PlayerDimens.TouchTarget)
-            .clip(PlayerTokens.PillShape)
-            .background(PlayerTokens.SkipAccent.copy(alpha = 0.96f))
+            .clip(PlayerTokens.ChipShape)
+            .background(PlayerTokens.ScrimChip)
             .clickable(role = Role.Button, onClick = { onClick(window) })
             .semantics(mergeDescendants = true) {
                 contentDescription = window.label
             }
-            .padding(start = 16.dp, end = 10.dp),
+            .padding(start = 12.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
             window.label,
-            color = PlayerTokens.Ink,
+            color = PlayerTokens.SkipAccent,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold
         )
         Icon(
             PlayerIcons.ChevronRight,
             contentDescription = null,
-            tint = PlayerTokens.Ink,
+            tint = PlayerTokens.SkipAccent,
             modifier = Modifier.size(18.dp)
         )
     }

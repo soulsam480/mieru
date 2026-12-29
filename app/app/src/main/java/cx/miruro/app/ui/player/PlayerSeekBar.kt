@@ -2,7 +2,6 @@ package cx.miruro.app.ui.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -109,7 +108,7 @@ internal fun PlayerSeekBar(
             val widthPx = constraints.maxWidth.toFloat()
             val heightPx = with(LocalDensity.current) { PlayerDimens.SeekTouchHeight.toPx() }
             val trackY = heightPx * 0.68f
-            val trackHeightPx = with(LocalDensity.current) { 3.dp.toPx() }
+            val trackHeightPx = with(LocalDensity.current) { 1.dp.toPx() }
             val thumbX = seekThumbX(activeFraction, widthPx, insetPx)
 
             Canvas(
@@ -172,14 +171,14 @@ internal fun PlayerSeekBar(
                 val radius = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
                 val top = trackY - trackHeightPx / 2f
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.24f),
+                    color = PlayerTokens.SeekTrack,
                     topLeft = Offset(start, top),
                     size = Size(trackWidth, trackHeightPx),
                     cornerRadius = radius
                 )
                 if (bufferedFraction > 0f) {
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.46f),
+                        color = PlayerTokens.SeekBuffered,
                         topLeft = Offset(start, top),
                         size = Size(trackWidth * bufferedFraction, trackHeightPx),
                         cornerRadius = radius
@@ -193,7 +192,7 @@ internal fun PlayerSeekBar(
                         color = PlayerTokens.SkipAccent.copy(alpha = 0.85f),
                         start = Offset(markerStart, markerY),
                         end = Offset(markerEnd, markerY),
-                        strokeWidth = 2.dp.toPx(),
+                        strokeWidth = 1.5.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
@@ -205,9 +204,9 @@ internal fun PlayerSeekBar(
                         cornerRadius = radius
                     )
                 }
-                val thumbRadius = if (isScrubbing) 6.dp.toPx() else 3.dp.toPx()
+                val thumbRadius = if (isScrubbing) 8.dp.toPx() else 7.dp.toPx()
                 drawCircle(
-                    color = Color.White,
+                    color = PlayerTokens.Accent,
                     radius = thumbRadius,
                     center = Offset(start + trackWidth * activeFraction, trackY)
                 )
@@ -232,8 +231,7 @@ internal fun PlayerSeekBar(
                             }
                         }
                         .clip(RoundedCornerShape(8.dp))
-                        .background(PlayerTokens.GlassSurfaceStrong)
-                        .border(1.dp, PlayerTokens.GlassBorder, RoundedCornerShape(8.dp))
+                        .background(PlayerTokens.ScrimChip)
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(

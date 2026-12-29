@@ -1,7 +1,6 @@
 package cx.miruro.app.ui.player
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -124,27 +124,28 @@ internal fun PlayerTopBar(
             .background(PlayerTokens.ScrimTop)
     ) {
         val compactBar = topBarIsCompact(maxWidth.value)
-        val horizontalPadding = if (compactBar) 6.dp else 10.dp
-        val buttonSpacing = if (compactBar) 2.dp else 4.dp
+        val startPadding =
+            when {
+                landscape -> PlayerDimens.LeftRailWidth + 4.dp
+                compactBar -> 4.dp
+                else -> 8.dp
+            }
+        val endPadding = if (compactBar) 4.dp else 8.dp
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(
-                    start = horizontalPadding,
-                    end = horizontalPadding,
-                    top = 8.dp,
-                    bottom = 12.dp
-                )
-                .height(PlayerDimens.TopBarHeight),
+                .padding(start = startPadding, end = endPadding, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(buttonSpacing)
+            horizontalArrangement = Arrangement.spacedBy(if (compactBar) 2.dp else 4.dp)
         ) {
-            PlayerGlassIconButton(
-                icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "Back",
-                onClick = onBack
-            )
+            if (!landscape) {
+                PlayerFlatIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    onClick = onBack
+                )
+            }
 
             Column(
                 modifier = Modifier
@@ -170,35 +171,79 @@ internal fun PlayerTopBar(
                 }
             }
 
-            if (onOpenInfo != null) {
-                PlayerGlassIconButton(
-                    icon = Icons.Filled.Info,
-                    contentDescription = "Info",
-                    onClick = onOpenInfo
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compactBar) 0.dp else 2.dp)
+            ) {
+                if (onOpenInfo != null) {
+                    PlayerFlatIconButton(
+                        icon = Icons.Filled.Info,
+                        contentDescription = "Info",
+                        onClick = onOpenInfo
+                    )
+                }
+                if (showPreviousEpisode) {
+                    PlayerFlatIconButton(
+                        icon = PlayerIcons.SkipPrevious,
+                        contentDescription = "Previous episode",
+                        enabled = onPreviousEpisode != null,
+                        onClick = onPreviousEpisode ?: {}
+                    )
+                }
+                if (showNextEpisode) {
+                    PlayerFlatIconButton(
+                        icon = PlayerIcons.SkipNext,
+                        contentDescription = "Next episode",
+                        enabled = onNextEpisode != null,
+                        onClick = onNextEpisode ?: {}
+                    )
+                }
+                PlayerFlatIconButton(
+                    icon = if (isFullscreen) PlayerIcons.FullscreenExit else PlayerIcons.Fullscreen,
+                    contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
+                    onClick = onToggleFullscreen
                 )
             }
-            if (showPreviousEpisode) {
-                PlayerGlassIconButton(
-                    icon = PlayerIcons.SkipPrevious,
-                    contentDescription = "Previous episode",
-                    enabled = onPreviousEpisode != null,
-                    onClick = onPreviousEpisode ?: {}
-                )
-            }
-            if (showNextEpisode) {
-                PlayerGlassIconButton(
-                    icon = PlayerIcons.SkipNext,
-                    contentDescription = "Next episode",
-                    enabled = onNextEpisode != null,
-                    onClick = onNextEpisode ?: {}
-                )
-            }
-            PlayerGlassIconButton(
-                icon = if (isFullscreen) PlayerIcons.FullscreenExit else PlayerIcons.Fullscreen,
-                contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
-                onClick = onToggleFullscreen
-            )
         }
+    }
+}
+
+/** Left utility rail: back (landscape) and the vertical brightness slider. */
+@Composable
+internal fun PlayerLeftRail(
+    includeBack: Boolean,
+    brightness: Float,
+    onBack: () -> Unit,
+    onBrightnessChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .width(PlayerDimens.LeftRailWidth)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(top = if (includeBack) 8.dp else 64.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (includeBack) {
+            PlayerFlatIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back",
+                onClick = onBack
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+        Icon(
+            PlayerIcons.Sun,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.height(4.dp))
+        PlayerBrightnessRail(
+            brightness = brightness,
+            onBrightnessChange = onBrightnessChange,
+            modifier = Modifier.height(PlayerDimens.BrightnessRailHeight)
+        )
     }
 }
 
@@ -229,52 +274,70 @@ internal fun PlayerBottomBar(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                .padding(
+                    start = if (landscape) 24.dp else 12.dp,
+                    end = if (landscape) 24.dp else 12.dp,
+                    bottom = 10.dp
+                )
         ) {
             PlayerSeekBar(
                 controller = controller,
                 skipTimes = skipTimes,
                 onScrubbingChanged = onScrubbingChanged
             )
-            Spacer(Modifier.height(2.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End)
-            ) {
-                if (hasSources) {
-                    PlayerGlassIconButton(
-                        icon = PlayerIcons.Sources,
-                        contentDescription = "Sources",
-                        onClick = { onOpenSheet(PlayerSheet.Sources) }
+            Spacer(Modifier.height(4.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val compactActions = topBarIsCompact(maxWidth.value)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val speed = formatSpeed(controller.playbackSpeed)
+                    PlayerFlatAction(
+                        icon = PlayerIcons.Speed,
+                        label = "Speed $speed",
+                        contentDescription = "Playback speed $speed",
+                        onClick = { onOpenSheet(PlayerSheet.Speed) },
+                        compact = compactActions
+                    )
+                    if (hasSources) {
+                        PlayerFlatAction(
+                            icon = PlayerIcons.Sources,
+                            label = "Sources",
+                            contentDescription = "Sources",
+                            onClick = { onOpenSheet(PlayerSheet.Sources) },
+                            compact = compactActions
+                        )
+                    }
+                    val subtitlesOff = chrome.subtitleLanguage == null
+                    PlayerFlatAction(
+                        icon =
+                            if (subtitlesOff) {
+                                PlayerIcons.SubtitlesOff
+                            } else {
+                                PlayerIcons.Subtitles
+                            },
+                        label = "Subtitles",
+                        contentDescription = if (subtitlesOff) "Subtitles off" else "Subtitles",
+                        onClick = { onOpenSheet(PlayerSheet.Subtitles) },
+                        compact = compactActions
+                    )
+                    PlayerFlatAction(
+                        icon = PlayerIcons.AudioTrack,
+                        label = "Audio",
+                        contentDescription = "Audio tracks",
+                        onClick = { onOpenSheet(PlayerSheet.Audio) },
+                        compact = compactActions
+                    )
+                    PlayerFlatAction(
+                        icon = PlayerIcons.Quality,
+                        label = chrome.qualityLabel ?: "Auto",
+                        contentDescription = "Quality: ${chrome.qualityLabel ?: "Auto"}",
+                        onClick = { onOpenSheet(PlayerSheet.Quality) },
+                        compact = compactActions
                     )
                 }
-                val subtitlesOff = chrome.subtitleLanguage == null
-                PlayerGlassIconButton(
-                    icon = if (subtitlesOff) PlayerIcons.SubtitlesOff else PlayerIcons.Subtitles,
-                    contentDescription = if (subtitlesOff) "Subtitles off" else "Subtitles",
-                    active = !subtitlesOff,
-                    onClick = { onOpenSheet(PlayerSheet.Subtitles) }
-                )
-                PlayerGlassIconButton(
-                    icon = PlayerIcons.AudioTrack,
-                    contentDescription = "Audio tracks",
-                    active = chrome.selectedAudio != null,
-                    onClick = { onOpenSheet(PlayerSheet.Audio) }
-                )
-                PlayerGlassTextButton(
-                    label = chrome.qualityLabel ?: "AUTO",
-                    contentDescription = "Quality: ${chrome.qualityLabel ?: "Auto"}",
-                    active = chrome.qualityLabel != null,
-                    onClick = { onOpenSheet(PlayerSheet.Quality) }
-                )
-                val speedLabel = formatSpeed(controller.playbackSpeed)
-                PlayerGlassTextButton(
-                    label = speedLabel,
-                    contentDescription = "Playback speed $speedLabel",
-                    active = controller.playbackSpeed != NORMAL_SPEED,
-                    onClick = { onOpenSheet(PlayerSheet.Speed) }
-                )
             }
         }
     }
@@ -284,9 +347,8 @@ internal fun PlayerBottomBar(
 internal fun PlayerNoticeChip(notice: String, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .clip(PlayerTokens.PillShape)
-            .background(PlayerTokens.GlassSurfaceStrong)
-            .border(1.dp, PlayerTokens.GlassBorder, PlayerTokens.PillShape)
+            .clip(PlayerTokens.ChipShape)
+            .background(PlayerTokens.ScrimChip)
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Text(

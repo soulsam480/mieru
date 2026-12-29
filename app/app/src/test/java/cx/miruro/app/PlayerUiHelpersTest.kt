@@ -5,6 +5,9 @@ import cx.miruro.app.ui.player.PlayerSheet
 import cx.miruro.app.ui.player.SEEK_STEP_MILLIS
 import cx.miruro.app.ui.player.SEEK_STEP_SECONDS
 import cx.miruro.app.ui.player.backdropOverlayAlpha
+import cx.miruro.app.ui.player.brightnessForFraction
+import cx.miruro.app.ui.player.brightnessFraction
+import cx.miruro.app.ui.player.brightnessFractionForY
 import cx.miruro.app.ui.player.formatPlaybackTime
 import cx.miruro.app.ui.player.formatRemainingTime
 import cx.miruro.app.ui.player.playerLoadingLabel
@@ -193,5 +196,23 @@ class PlayerUiHelpersTest {
         assertTrue(topBarIsCompact(399f))
         assertFalse(topBarIsCompact(400f))
         assertFalse(topBarIsCompact(411f))
+    }
+
+    @Test
+    fun brightness_rail_maps_brightness_and_vertical_touch() {
+        assertEquals(0.02f, brightnessForFraction(0f), 0.0001f)
+        assertEquals(1f, brightnessForFraction(1f), 0.0001f)
+        assertEquals(0.51f, brightnessForFraction(0.5f), 0.0001f)
+        assertEquals(0f, brightnessFraction(0.02f), 0.0001f)
+        assertEquals(1f, brightnessFraction(1f), 0.0001f)
+        assertEquals(0.5f, brightnessFraction(brightnessForFraction(0.5f)), 0.0001f)
+        assertEquals(0f, brightnessFraction(-1f), 0.0001f)
+        assertEquals(1f, brightnessFraction(3f), 0.0001f)
+
+        assertEquals(1f, brightnessFractionForY(y = 4f, height = 100f, insetPx = 4f), 0.0001f)
+        assertEquals(0f, brightnessFractionForY(y = 96f, height = 100f, insetPx = 4f), 0.0001f)
+        assertEquals(0.5f, brightnessFractionForY(y = 50f, height = 100f, insetPx = 4f), 0.0001f)
+        assertEquals(1f, brightnessFractionForY(y = 0f, height = 100f, insetPx = 4f), 0.0001f)
+        assertEquals(0f, brightnessFractionForY(y = 200f, height = 100f, insetPx = 4f), 0.0001f)
     }
 }

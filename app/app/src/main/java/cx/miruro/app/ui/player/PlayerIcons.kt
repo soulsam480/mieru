@@ -61,6 +61,27 @@ internal object PlayerIcons {
                 "c0,-1.66 1.34,-3 3,-3zM7,13.5h5M7,16h10M4,4l16,16"
         )
 
+    val Sun: ImageVector =
+        stroked(
+            "Sun",
+            "M12,8.25C14.07,8.25 15.75,9.93 15.75,12C15.75,14.07 14.07,15.75 12,15.75" +
+                "C9.93,15.75 8.25,14.07 8.25,12C8.25,9.93 9.93,8.25 12,8.25Z" +
+                "M12,3v2M12,19v2M3,12h2M19,12h2M5.64,5.64l1.41,1.41" +
+                "M16.95,16.95l1.41,1.41M18.36,5.64l-1.41,1.41M7.05,16.95l-1.41,1.41"
+        )
+
+    val Speed: ImageVector =
+        stroked(
+            "Speed",
+            "M4,17C4,12.58 7.58,9 12,9C16.42,9 20,12.58 20,17M12,16L16.4,10.6"
+        )
+
+    val Quality: ImageVector =
+        stroked(
+            "Quality",
+            "M4,5h16v11H4zM8,20h8M12,16v4"
+        )
+
     private fun filled(name: String, pathData: String): ImageVector = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,

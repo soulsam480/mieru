@@ -1,16 +1,16 @@
 package cx.miruro.app.ui.player
 
 import android.content.res.Configuration
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +20,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
@@ -41,10 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -57,7 +56,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.Tracks
-import coil3.compose.AsyncImage
 import cx.miruro.app.data.AutoSkipStore
 import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.PlaybackPrefsStore
@@ -421,8 +419,6 @@ fun PlayerScreen(
         )
     val isLandscape =
         LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val isPortrait = !isLandscape
-    val backdropBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val showChrome = chrome.visible && failure == null
     val hasPrevious = vm.hasPreviousEpisode()
     val hasNext = vm.hasNextEpisode()
@@ -467,40 +463,46 @@ fun PlayerScreen(
                 onHoldEnd = controller::endSpeedBoost
             )
     ) {
-        if (isPortrait) {
-            state.artworkUrl?.let { artwork ->
-                AsyncImage(
-                    model = artwork,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier =
-                        if (backdropBlurSupported) {
-                            Modifier.fillMaxSize().blur(36.dp)
-                        } else {
-                            Modifier.fillMaxSize()
-                        }
-                )
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Color.Black.copy(alpha = backdropOverlayAlpha(backdropBlurSupported))
-                        )
-                )
-            }
-        }
-
         PlayerSurface(controller, subtitleStyle, chrome.visible, Modifier.fillMaxSize())
 
-        if (chrome.visible && failure == null) {
-            Box(Modifier.fillMaxSize().background(PlayerTokens.GlobalDim))
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(tween(CHROME_ANIMATION_MILLIS)),
+            exit = fadeOut(tween(CHROME_ANIMATION_MILLIS))
+        ) {
+            Box(Modifier.fillMaxSize().background(PlayerTokens.VideoGradient))
         }
 
-        // Unified glass loading/buffering spinner; hidden-chrome buffering uses the same treatment.
-        if (failure == null && loadingCaption != null && (state.loading || !chrome.visible)) {
+        // The center transport shows the spinner while chrome is visible; otherwise the loading
+        // caption carries its own spinner here.
+        if (failure == null && loadingCaption != null) {
             PlayerLoadingOverlay(
                 caption = loadingCaption,
-                modifier = Modifier.align(Alignment.Center)
+                showSpinner = !showChrome,
+                modifier =
+                    if (showChrome) {
+                        Modifier.align(Alignment.Center).offset(y = 52.dp)
+                    } else {
+                        Modifier.align(Alignment.Center)
+                    }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showChrome,
+            enter =
+                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideInHorizontally(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
+            exit =
+                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideOutHorizontally(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
+            modifier = Modifier.align(Alignment.TopStart)
+        ) {
+            PlayerLeftRail(
+                includeBack = isLandscape,
+                brightness = gestures.brightness,
+                onBack = onBack,
+                onBrightnessChange = gestures::setBrightnessFraction
             )
         }
 
@@ -554,7 +556,7 @@ fun PlayerScreen(
         }
 
         AnimatedVisibility(
-            visible = showChrome && !state.loading,
+            visible = showChrome,
             enter =
                 fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
                     slideInVertically(tween(CHROME_ANIMATION_MILLIS)) { slidePx },
@@ -565,7 +567,7 @@ fun PlayerScreen(
         ) {
             PlayerCenterCluster(
                 controller = controller,
-                compact = isLandscape,
+                loading = state.loading,
                 onSeekBack = {
                     controller.seekBy(-SEEK_STEP_MILLIS)
                     controller.refreshPosition()
@@ -620,27 +622,46 @@ fun PlayerScreen(
 
         SpeedBoostOverlay(controller.isSpeedBoosted)
 
-        // Shared bottom-end stack: Up Next sits above the transient chip lane, and the lane stays
-        // outside the auto-hiding chrome, so the card can never cover SkipPill or sourceNotice.
+        // Shared bottom-end stack: Up Next, sourceNotice and SkipPill never overlap each other.
+        // Landscape puts the chip column beside the compact card so the stack stays below the top
+        // controls even in short landscape windows; portrait stacks them vertically.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.navigationBars),
+                .windowInsetsPadding(WindowInsets.systemBars)
+                .then(
+                    if (isLandscape) {
+                        Modifier.padding(start = PlayerDimens.LeftRailWidth)
+                    } else {
+                        Modifier
+                    }
+                ),
             contentAlignment = Alignment.BottomEnd
         ) {
-            Column(
-                modifier = Modifier.padding(end = 16.dp, bottom = PlayerDimens.ChipLaneBottom),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val countdown = state.upNextSeconds
-                if (countdown != null) {
+            val countdown = state.upNextSeconds
+            if (isLandscape && countdown != null) {
+                Row(
+                    modifier = Modifier.padding(end = 16.dp, bottom = PlayerDimens.ChipLaneBottom),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
+                        SkipPill(
+                            windows = state.skipTimes,
+                            positionMs = { controller.positionMs },
+                            onClick = { controller.seekTo(it.endMs) }
+                        )
+                    }
                     UpNextCard(
                         secondsLeft = countdown,
                         nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
                         nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
                         artworkUrl = state.artworkUrl,
-                        compact = isLandscape,
+                        compact = true,
                         onPlayNow = {
                             vm.playUpNextNow(
                                 context,
@@ -651,12 +672,36 @@ fun PlayerScreen(
                         onCancel = { vm.cancelUpNextCountdown() }
                     )
                 }
-                state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
-                SkipPill(
-                    windows = state.skipTimes,
-                    positionMs = { controller.positionMs },
-                    onClick = { controller.seekTo(it.endMs) }
-                )
+            } else {
+                Column(
+                    modifier = Modifier.padding(end = 16.dp, bottom = PlayerDimens.ChipLaneBottom),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (countdown != null) {
+                        UpNextCard(
+                            secondsLeft = countdown,
+                            nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
+                            nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
+                            artworkUrl = state.artworkUrl,
+                            compact = isLandscape,
+                            onPlayNow = {
+                                vm.playUpNextNow(
+                                    context,
+                                    controller.player.currentPosition,
+                                    controller.player.duration.coerceAtLeast(0L)
+                                )
+                            },
+                            onCancel = { vm.cancelUpNextCountdown() }
+                        )
+                    }
+                    state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
+                    SkipPill(
+                        windows = state.skipTimes,
+                        positionMs = { controller.positionMs },
+                        onClick = { controller.seekTo(it.endMs) }
+                    )
+                }
             }
         }
 
@@ -727,9 +772,8 @@ private fun PlaybackFailure(
             modifier = Modifier
                 .padding(horizontal = 16.dp)
                 .widthIn(max = 360.dp)
-                .clip(PlayerTokens.CardShape)
-                .background(PlayerTokens.GlassSurfaceStrong)
-                .border(1.dp, PlayerTokens.GlassBorder, PlayerTokens.CardShape)
+                .clip(PlayerTokens.PanelShape)
+                .background(PlayerTokens.PanelSurface)
                 .padding(horizontal = 16.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -755,27 +799,26 @@ private fun PlaybackFailure(
             )
             Spacer(Modifier.height(4.dp))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (error.canRetry) {
-                    PlayerPillButton(
+                    PlayerFlatButton(
                         label = "Retry",
                         onClick = onRetry,
-                        tone = PlayerButtonTone.Accent
+                        color = PlayerTokens.Accent
                     )
                 }
                 if (error.canChooseSource) {
-                    PlayerPillButton(
+                    PlayerFlatButton(
                         label = "Choose source",
-                        onClick = onChooseSource,
-                        tone = PlayerButtonTone.Glass
+                        onClick = onChooseSource
                     )
                 }
-                PlayerPillButton(
+                PlayerFlatButton(
                     label = "Back",
                     onClick = onBack,
-                    tone = PlayerButtonTone.TextOnly
+                    color = PlayerTokens.IconSecondary
                 )
             }
         }

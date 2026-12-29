@@ -2,16 +2,19 @@ package cx.miruro.app.ui.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,44 +25,45 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
-/** The button tones used by the glass UI; text-only is the quiet back action. */
-internal enum class PlayerButtonTone { Accent, Light, Glass, TextOnly }
-
-/** Circular glass icon control with a 44dp minimum touch target and disabled semantics. */
+/** Flat white icon control with a 44dp touch target and disabled semantics. */
 @Composable
-internal fun PlayerGlassIconButton(
+internal fun PlayerFlatIconButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    active: Boolean = false,
-    diameter: Dp = PlayerDimens.TouchTarget,
-    iconSize: Dp = 22.dp
+    enabled: Boolean = true
 ) {
-    val shape = CircleShape
     val interaction =
         if (enabled) {
             Modifier
@@ -85,22 +89,8 @@ internal fun PlayerGlassIconButton(
         }
     Box(
         modifier = modifier
-            .size(diameter)
-            .clip(shape)
-            .background(
-                if (enabled) {
-                    PlayerTokens.GlassSurface
-                } else {
-                    PlayerTokens.GlassSurface.copy(
-                        alpha = 0.45f
-                    )
-                }
-            )
-            .border(
-                width = 1.dp,
-                color = if (active && enabled) PlayerTokens.Accent else PlayerTokens.GlassBorder,
-                shape = shape
-            )
+            .size(PlayerDimens.TouchTarget)
+            .clip(CircleShape)
             .then(interaction),
         contentAlignment = Alignment.Center
     ) {
@@ -108,93 +98,69 @@ internal fun PlayerGlassIconButton(
             imageVector = icon,
             contentDescription = null,
             tint = if (enabled) PlayerTokens.IconPrimary else PlayerTokens.Disabled,
-            modifier = Modifier.size(iconSize)
+            modifier = Modifier.size(22.dp)
         )
     }
 }
 
-/** Compact glass text chip for stateful controls such as quality and speed. */
+/** Flat icon + label action for the bottom row; no pill background or border. */
 @Composable
-internal fun PlayerGlassTextButton(
+internal fun PlayerFlatAction(
+    icon: ImageVector,
     label: String,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    active: Boolean = false,
-    minimumWidth: Dp = PlayerDimens.TouchTarget,
-    minimumHeight: Dp = PlayerDimens.TouchTarget
+    compact: Boolean = false
 ) {
-    Box(
+    Row(
         modifier = modifier
-            .heightIn(min = minimumHeight)
-            .widthIn(min = minimumWidth)
-            .clip(PlayerTokens.PillShape)
-            .background(PlayerTokens.GlassSurface)
-            .border(
-                width = 1.dp,
-                color = if (active) PlayerTokens.Accent else PlayerTokens.GlassBorder,
-                shape = PlayerTokens.PillShape
-            )
+            .heightIn(min = PlayerDimens.ActionRowHeight)
+            .widthIn(min = PlayerDimens.TouchTarget)
+            .clip(PlayerTokens.ChipShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 this.contentDescription = contentDescription
             }
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = if (compact) 0.dp else 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 3.dp)
     ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = PlayerTokens.IconPrimary,
+            modifier = Modifier.size(if (compact) 17.dp else 18.dp)
+        )
         Text(
             label,
             color = PlayerTokens.IconPrimary,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
             maxLines = 1
         )
     }
 }
 
-/** Pill text action used by the Up Next card, failure card and other overlay prompts. */
+/** Flat text action used by the Up Next card and failure panel. */
 @Composable
-internal fun PlayerPillButton(
+internal fun PlayerFlatButton(
     label: String,
     onClick: () -> Unit,
-    tone: PlayerButtonTone,
     modifier: Modifier = Modifier,
-    minimumHeight: Dp = PlayerDimens.TouchTarget
+    color: Color = Color.White
 ) {
-    val background =
-        when (tone) {
-            PlayerButtonTone.Accent -> PlayerTokens.Accent
-            PlayerButtonTone.Light -> Color.White
-            PlayerButtonTone.Glass -> PlayerTokens.GlassSurface
-            PlayerButtonTone.TextOnly -> Color.Transparent
-        }
-    val contentColor =
-        when (tone) {
-            PlayerButtonTone.Accent -> Color.White
-            PlayerButtonTone.Light -> PlayerTokens.Ink
-            PlayerButtonTone.Glass -> PlayerTokens.IconPrimary
-            PlayerButtonTone.TextOnly -> PlayerTokens.IconSecondary
-        }
-    val horizontalPadding = if (tone == PlayerButtonTone.TextOnly) 10.dp else 12.dp
     Box(
         modifier = modifier
-            .heightIn(min = minimumHeight)
-            .clip(PlayerTokens.PillShape)
-            .background(background)
-            .then(
-                if (tone == PlayerButtonTone.Glass) {
-                    Modifier.border(1.dp, PlayerTokens.GlassBorder, PlayerTokens.PillShape)
-                } else {
-                    Modifier
-                }
-            )
+            .heightIn(min = PlayerDimens.TouchTarget)
+            .clip(PlayerTokens.ChipShape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = horizontalPadding),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             label,
-            color = contentColor,
+            color = color,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1
@@ -203,7 +169,7 @@ internal fun PlayerPillButton(
 }
 
 @Composable
-internal fun PauseGlyph(color: Color = Color.White, barWidth: Dp = 5.dp, barHeight: Dp = 22.dp) {
+internal fun PauseGlyph(color: Color = Color.White, barWidth: Dp = 5.dp, barHeight: Dp = 26.dp) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         repeat(2) {
             Box(
@@ -215,20 +181,18 @@ internal fun PauseGlyph(color: Color = Color.White, barWidth: Dp = 5.dp, barHeig
     }
 }
 
-/** Large white play/pause disc; a dark spinner replaces the glyph while buffering. */
+/** Bare white play/pause glyph; a white spinner replaces it while loading or buffering. */
 @Composable
 internal fun PlayerPlayPauseButton(
     controller: PlayerController,
-    compact: Boolean,
+    loading: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val diameter = if (compact) 64.dp else 72.dp
     val label = if (controller.isPlaying) "Pause" else "Play"
     Box(
         modifier = modifier
-            .size(diameter)
+            .size(64.dp)
             .clip(CircleShape)
-            .background(Color.White)
             .clickable(role = Role.Button, onClick = controller::togglePlayPause)
             .semantics(mergeDescendants = true) {
                 contentDescription = label
@@ -237,44 +201,38 @@ internal fun PlayerPlayPauseButton(
     ) {
         when {
             // A stalled decoder is not a paused video: show that it is loading.
-            controller.isBuffering -> CircularProgressIndicator(
-                color = PlayerTokens.Ink,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(if (compact) 28.dp else 32.dp)
+            loading || controller.isBuffering -> CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(36.dp)
             )
 
-            controller.isPlaying -> PauseGlyph(
-                color = PlayerTokens.Ink,
-                barWidth = if (compact) 4.dp else 5.dp,
-                barHeight = if (compact) 20.dp else 22.dp
-            )
+            controller.isPlaying -> PauseGlyph(color = Color.White)
 
             else -> Icon(
                 Icons.Filled.PlayArrow,
                 contentDescription = null,
-                tint = PlayerTokens.Ink,
-                modifier = Modifier.size(if (compact) 38.dp else 42.dp)
+                tint = Color.White,
+                modifier = Modifier.size(44.dp)
             )
         }
     }
 }
 
-/** Glass circular-arrow disc for the center cluster's ±step controls. */
+/** Thin white outline ring with the ±step label for the center transport. */
 @Composable
 internal fun PlayerSeekByButton(
     seconds: Int,
     forward: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    diameter: Dp = 52.dp
+    diameter: Dp = 56.dp
 ) {
     val description = seekStepDescription(seconds, forward)
     Box(
         modifier = modifier
             .size(diameter)
             .clip(CircleShape)
-            .background(PlayerTokens.GlassSurface)
-            .border(1.dp, PlayerTokens.GlassBorder, CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = description
@@ -282,8 +240,8 @@ internal fun PlayerSeekByButton(
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val strokeWidth = 1.8.dp.toPx()
-            val radius = (size.minDimension - strokeWidth * 2f - 4.dp.toPx()) / 2f
+            val strokeWidth = 1.25.dp.toPx()
+            val radius = (size.minDimension - strokeWidth * 2f - 2.dp.toPx()) / 2f
             val center = Offset(size.width / 2f, size.height / 2f)
             val arcRect =
                 Rect(
@@ -311,8 +269,8 @@ internal fun PlayerSeekByButton(
             val direction = if (forward) 1f else -1f
             val tangentX = -sinTheta * direction
             val tangentY = cosTheta * direction
-            val arrowLength = 4.5.dp.toPx()
-            val arrowWidth = 3.8.dp.toPx()
+            val arrowLength = 4.dp.toPx()
+            val arrowWidth = 3.2.dp.toPx()
             val path =
                 Path().apply {
                     moveTo(tipX + tangentX * arrowLength, tipY + tangentY * arrowLength)
@@ -325,8 +283,8 @@ internal fun PlayerSeekByButton(
         Text(
             seconds.toString(),
             color = Color.White,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Normal
         )
     }
 }
@@ -334,66 +292,129 @@ internal fun PlayerSeekByButton(
 @Composable
 internal fun PlayerCenterCluster(
     controller: PlayerController,
-    compact: Boolean,
+    loading: Boolean,
     onSeekBack: () -> Unit,
     onSeekForward: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val sideSize = if (compact) 48.dp else 52.dp
     Row(
-        modifier = modifier,
+        modifier = modifier.fillMaxWidth(0.62f),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 20.dp)
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         PlayerSeekByButton(
             seconds = SEEK_STEP_SECONDS,
             forward = false,
-            onClick = onSeekBack,
-            diameter = sideSize
+            onClick = onSeekBack
         )
-        PlayerPlayPauseButton(controller = controller, compact = compact)
+        PlayerPlayPauseButton(controller = controller, loading = loading)
         PlayerSeekByButton(
             seconds = SEEK_STEP_SECONDS,
             forward = true,
-            onClick = onSeekForward,
-            diameter = sideSize
+            onClick = onSeekForward
         )
     }
 }
 
-/** Matching glass spinner used while resolving sources and while buffering chrome is hidden. */
+/** Vertical brightness slider matching the Figma left rail, bound to the gesture controller. */
 @Composable
-internal fun PlayerSpinner(modifier: Modifier = Modifier, diameter: Dp = 56.dp) {
+internal fun PlayerBrightnessRail(
+    brightness: Float,
+    onBrightnessChange: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fraction = brightnessFraction(brightness)
+    val report = rememberUpdatedState(onBrightnessChange)
     Box(
         modifier = modifier
-            .size(diameter)
-            .clip(CircleShape)
-            .background(PlayerTokens.GlassSurface)
-            .border(1.dp, PlayerTokens.GlassBorder, CircleShape),
-        contentAlignment = Alignment.Center
+            .width(48.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Brightness"
+                stateDescription = "${(fraction * 100f).roundToInt()}%"
+                progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+                setProgress { target ->
+                    report.value(target.coerceIn(0f, 1f))
+                    true
+                }
+            }
+            .pointerInput(Unit) {
+                val insetPx = 4.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    report.value(
+                        brightnessFractionForY(
+                            y = down.position.y,
+                            height = size.height.toFloat(),
+                            insetPx = insetPx
+                        )
+                    )
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        change.consume()
+                        if (!change.pressed) break
+                        report.value(
+                            brightnessFractionForY(
+                                y = change.position.y,
+                                height = size.height.toFloat(),
+                                insetPx = insetPx
+                            )
+                        )
+                    }
+                }
+            }
     ) {
-        CircularProgressIndicator(
-            color = Color.White,
-            strokeWidth = 3.dp,
-            modifier = Modifier.size(diameter / 2)
-        )
+        Canvas(Modifier.fillMaxSize()) {
+            val inset = 4.dp.toPx()
+            val trackWidth = 6.dp.toPx()
+            val centerX = size.width / 2f
+            val top = inset
+            val bottom = size.height - inset
+            val trackHeight = (bottom - top).coerceAtLeast(1f)
+            val radius = CornerRadius(trackWidth / 2f, trackWidth / 2f)
+            drawRoundRect(
+                color = PlayerTokens.BrightnessTrack,
+                topLeft = Offset(centerX - trackWidth / 2f, top),
+                size = Size(trackWidth, trackHeight),
+                cornerRadius = radius
+            )
+            val fillHeight = trackHeight * fraction
+            if (fillHeight > 0f) {
+                drawRoundRect(
+                    color = PlayerTokens.BrightnessFill,
+                    topLeft = Offset(centerX - trackWidth / 2f, bottom - fillHeight),
+                    size = Size(trackWidth, fillHeight),
+                    cornerRadius = radius
+                )
+            }
+        }
     }
 }
 
 @Composable
-internal fun PlayerLoadingOverlay(caption: String, modifier: Modifier = Modifier) {
+internal fun PlayerLoadingOverlay(
+    caption: String,
+    modifier: Modifier = Modifier,
+    showSpinner: Boolean = true
+) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        PlayerSpinner()
+        if (showSpinner) {
+            CircularProgressIndicator(
+                color = Color.White,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(32.dp)
+            )
+        }
         Box(
             modifier = Modifier
-                .clip(PlayerTokens.PillShape)
-                .background(PlayerTokens.GlassSurface)
-                .border(1.dp, PlayerTokens.GlassBorder, PlayerTokens.PillShape)
-                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .clip(PlayerTokens.ChipShape)
+                .background(PlayerTokens.ScrimChip)
+                .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
             Text(
                 caption,

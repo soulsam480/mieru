@@ -38,9 +38,7 @@ internal fun PlayerSurface(
                     player = controller.player
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                    // Transparent so the blurred portrait artwork behind the letterbox stays visible.
-                    setBackgroundColor(AndroidColor.TRANSPARENT)
-                    setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+                    setBackgroundColor(AndroidColor.BLACK)
                     subtitleView?.applySubtitleStyle(style, letterboxFraction, controlsVisible)
                 }
             },
