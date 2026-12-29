@@ -239,4 +239,21 @@ class EpisodeTransitionTest {
         assertNull(progressSaveFor(0, 60_000))
         assertNull(progressSaveFor(-10, 0))
     }
+
+    @Test
+    fun progress_target_reports_only_real_episode_changes() {
+        val tracker = ProgressTargetTracker()
+        val first = tvEpisode(season = 1, episode = 1)
+        assertTrue(tracker.onOpened(first))
+        assertFalse(
+            "a source reopen of the same episode is not a new open",
+            tracker.onOpened(first.copy(options = listOf(option(provider = "Backup"))))
+        )
+        val next =
+            first
+                .forEpisode(EpisodeTarget(1, 2), "S1 E2", startMs = 0L)
+                .copy(loading = false, options = listOf(option()))
+        assertTrue("moving to the next episode is a new open", tracker.onOpened(next))
+        assertFalse(tracker.onOpened(next))
+    }
 }

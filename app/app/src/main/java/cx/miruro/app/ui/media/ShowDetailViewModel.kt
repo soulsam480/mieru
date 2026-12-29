@@ -137,7 +137,7 @@ class ShowDetailViewModel(
     fun refreshProgress() {
         val current = _state.value
         val season = current.selectedSeason ?: return
-        val watched = watchedByEpisode(progress, mediaId, season, current.episodes)
+        val watched = watchedByEpisode(progress, kind, mediaId, season, current.episodes)
         _state.update { state ->
             if (state.selectedSeason == season) state.copy(watched = watched) else state
         }
@@ -161,7 +161,7 @@ class ShowDetailViewModel(
                         _state.update {
                             it.copy(
                                 episodes = episodes,
-                                watched = watchedByEpisode(progress, id, number, episodes),
+                                watched = watchedByEpisode(progress, kind, id, number, episodes),
                                 episodesLoading = false,
                                 episodesError = null
                             )
@@ -301,18 +301,23 @@ class ShowDetailViewModel(
 /** Saved progress for the rows of one season, keyed by episode number. */
 internal fun watchedByEpisode(
     progress: ProgressStore,
+    kind: MediaKind,
     mediaId: String,
     season: Int,
     episodes: List<MediaEpisode>
 ): Map<Int, EpisodeProgress> = episodes
     .mapNotNull { episode ->
-        progress.progressOf(mediaId, season, episode.number)?.let { episode.number to it }
+        progress.progressOf(kind.name, mediaId, season, episode.number)?.let {
+            episode.number to it
+        }
     }
     .toMap()
 
-/** Where tapping an episode row should resume. */
-internal fun resumeStartMs(watched: Map<Int, EpisodeProgress>, episode: Int): Long =
-    watched[episode]?.positionMs ?: 0L
+/** Where tapping an episode row should resume; a finished episode replays from the start. */
+internal fun resumeStartMs(watched: Map<Int, EpisodeProgress>, episode: Int): Long {
+    val saved = watched[episode] ?: return 0L
+    return if (saved.isFinished) 0L else saved.positionMs
+}
 
 /**
  * Season 1 when it has episodes

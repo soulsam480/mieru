@@ -270,12 +270,17 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(state.playbackKey) {
+        var lastPosition = Long.MIN_VALUE
+        var lastDuration = Long.MIN_VALUE
         while (true) {
             delay(PROGRESS_SAVE_MILLIS)
-            vm.saveProgress(
-                controller.player.currentPosition,
-                controller.player.duration.coerceAtLeast(0L)
-            )
+            val position = controller.player.currentPosition
+            val duration = controller.player.duration.coerceAtLeast(0L)
+            if (position != lastPosition || duration != lastDuration) {
+                lastPosition = position
+                lastDuration = duration
+                vm.saveProgress(position, duration)
+            }
         }
     }
 

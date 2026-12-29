@@ -417,8 +417,9 @@ class PlayerViewModel(
 
     /** Records the episode identity the controller actually opened; loading targets do not move it. */
     fun notePlaybackOpened(state: PlayerUiState) {
-        progressTarget.onOpened(state)
-        promoteOpenedEpisode(progress, state.progressSnapshot())
+        if (progressTarget.onOpened(state)) {
+            promoteOpenedEpisode(progress, state.progressSnapshot())
+        }
     }
 
     fun saveProgress(positionMs: Long, durationMs: Long) {
@@ -565,7 +566,7 @@ class PlayerViewModel(
         cancelResolution()
         fallback.reset()
         val media = outgoing.mediaId
-        val startMs = progress.positionOf(media, target.season, target.episode)
+        val startMs = progress.positionOf(MediaKind.TV.name, media, target.season, target.episode)
         val generation = ++episodeGeneration
         preference = SourcePreferenceState(selector)
         promotableSourceIds = emptySet()

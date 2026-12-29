@@ -24,9 +24,19 @@ internal class ProgressTargetTracker {
     var current: ProgressSnapshot? = null
         private set
 
-    fun onOpened(state: PlayerUiState) {
-        current = state.progressSnapshot()
+    /** Returns true only when the opened stream changed episode identity, not on a reopen. */
+    fun onOpened(state: PlayerUiState): Boolean {
+        val next = state.progressSnapshot()
+        val changed = current?.sameEpisode(next) != true
+        current = next
+        return changed
     }
+
+    private fun ProgressSnapshot.sameEpisode(other: ProgressSnapshot): Boolean =
+        kind == other.kind &&
+            mediaId == other.mediaId &&
+            season == other.season &&
+            episode == other.episode
 }
 
 /** Promotes a newly opened TV episode before its first periodic save can happen. */
