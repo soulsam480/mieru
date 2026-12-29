@@ -81,7 +81,7 @@ button, title/episode context, fixed `Info | Prev | Next` slots, and compact 44d
 rings in 48dp touch targets around a bare 64dp play/pause control. A thin 1dp seek bar shows the
 buffered range, intro/outro skip markers, a scrub tooltip, and elapsed/remaining time.
 
-The bottom action row opens dark sheets for Episodes, Speed, Sources, Subtitles, Audio, and
+The bottom action row opens dark sheets for Episodes, Speed, Sources (when available), Subtitles, Audio, and
 Quality/Auto. The Episodes sheet is available for TV and Anime: TV offers season chips with
 on-demand loading and retry, and newest-first rows with thumbnails, episode numbers, titles, dates,
 runtimes, progress bars, and a current marker; Anime lists the current show's episodes newest-first,
