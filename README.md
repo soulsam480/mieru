@@ -27,9 +27,10 @@ Material 3, and Media3/ExoPlayer.
   providers and servers keep resolving, appending sources to the player live without reopening it.
 - **Fullscreen landscape player.** Play always opens a flat, immersive landscape player with dark
   gradients and Mieru's `#7C5CFF` accent: title and episode context, fixed Info/Prev/Next slots,
-  compact `-10` / play-pause / `+10` rings, a seek bar with buffered range and skip markers, and a
-  bottom row for Episodes, Speed, Sources, Subtitles, Audio, and Quality/Auto. Brightness and volume
-  use left/right swipe gestures with a HUD; Back or Info exits in one step.
+  compact 44dp `-10` and `+10` rings in 48dp touch targets around a bare 64dp play/pause control, a
+  seek bar with buffered range and skip markers, and a bottom row for Episodes, Speed, Sources (when
+  available), Subtitles, Audio, and Quality/Auto. Brightness and volume use left/right swipe
+  gestures with a HUD; Back or Info exits in one step.
 - **TV episodes and progress.** Progress is stored locally per show, season, and episode. Continue
   Watching follows the latest unfinished episode per show, and the in-player Episodes sheet jumps
   between seasons and episodes without leaving the player.
@@ -75,10 +76,10 @@ on the error overlay.
 ### Player and subtitles
 
 Playback always opens in immersive landscape with no portrait layout and no fullscreen toggle; Back
-or Info exits in one step. The flat chrome uses dark top and bottom gradients, a background top-left
-Back button, title/episode context, fixed `Info | Prev | Next` slots, and compact 44dp `-10` /
-play-pause / `+10` rings in 48dp touch targets. A thin 1dp seek bar shows the buffered range,
-intro/outro skip markers, a scrub tooltip, and elapsed/remaining time.
+or Info exits in one step. The flat chrome uses dark top and bottom gradients, a top-left Back
+button, title/episode context, fixed `Info | Prev | Next` slots, and compact 44dp `-10` and `+10`
+rings in 48dp touch targets around a bare 64dp play/pause control. A thin 1dp seek bar shows the
+buffered range, intro/outro skip markers, a scrub tooltip, and elapsed/remaining time.
 
 The bottom action row opens dark sheets for Episodes, Speed, Sources, Subtitles, Audio, and
 Quality/Auto. The Episodes sheet is available for TV and Anime: TV offers season chips with
@@ -86,7 +87,7 @@ on-demand loading and retry, and newest-first rows with thumbnails, episode numb
 runtimes, progress bars, and a current marker; Anime lists the current show's episodes newest-first,
 hides placeholders, and dims unreleased rows with their air dates. Selecting an episode switches in
 place while preserving source preference and progress, and finished episodes restart at zero. The Up
-Next countdown pauses while the picker is open and resumes on close without a selection; the sheet
+Next countdown is held while the picker is open and restarts on close without a selection; the sheet
 is hidden for movies.
 
 Audio honors the Sub/Dub preference in Settings. Subtitle tracks have size, color, background, and
