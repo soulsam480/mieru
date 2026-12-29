@@ -1,6 +1,7 @@
 package cx.miruro.app.ui.player
 
 import android.content.res.Configuration
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
@@ -315,12 +316,28 @@ fun PlayerScreen(
             }
     }
 
-    LaunchedEffect(chrome.visible, controller.isPlaying, chrome.openSheet) {
-        // A sheet is a control the viewer is using: the bar behind it must still be there when
-        // they dismiss it.
-        if (chrome.visible && controller.isPlaying && chrome.openSheet == PlayerSheet.None) {
+    LaunchedEffect(chrome.visible, controller.isPlaying, chrome.openSheet, chrome.scrubbing) {
+        // A sheet or an active seek scrub is a control the viewer is using: the bar behind it must
+        // still be there when they finish, and auto-hide starts over once they release.
+        if (
+            shouldAutoHideChrome(
+                visible = chrome.visible,
+                playing = controller.isPlaying,
+                openSheet = chrome.openSheet,
+                scrubbing = chrome.scrubbing
+            )
+        ) {
             delay(CHROME_TIMEOUT_MILLIS)
-            chrome.visible = false
+            if (
+                shouldAutoHideChrome(
+                    visible = chrome.visible,
+                    playing = controller.isPlaying,
+                    openSheet = chrome.openSheet,
+                    scrubbing = chrome.scrubbing
+                )
+            ) {
+                chrome.visible = false
+            }
         }
     }
 
@@ -405,8 +422,7 @@ fun PlayerScreen(
     val isLandscape =
         LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isPortrait = !isLandscape
-    val navBarBottom =
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val backdropBlurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val showChrome = chrome.visible && failure == null
     val hasPrevious = vm.hasPreviousEpisode()
     val hasNext = vm.hasNextEpisode()
@@ -457,9 +473,20 @@ fun PlayerScreen(
                     model = artwork,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().blur(36.dp)
+                    modifier =
+                        if (backdropBlurSupported) {
+                            Modifier.fillMaxSize().blur(36.dp)
+                        } else {
+                            Modifier.fillMaxSize()
+                        }
                 )
-                Box(Modifier.fillMaxSize().background(PlayerTokens.BackdropOverlay))
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(
+                            Color.Black.copy(alpha = backdropOverlayAlpha(backdropBlurSupported))
+                        )
+                )
             }
         }
 
@@ -569,27 +596,12 @@ fun PlayerScreen(
                         state.unavailableSources.isNotEmpty(),
                 skipTimes = state.skipTimes,
                 landscape = isLandscape,
+                onScrubbingChanged = { scrubbing ->
+                    chrome.scrubbing = scrubbing
+                    if (scrubbing) chrome.visible = true
+                },
                 onOpenSheet = { chrome.openSheet = it }
             )
-        }
-
-        // Above the bottom bar, but outside its auto-hiding block: it outlives the chrome.
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = navBarBottom + PlayerDimens.ChipLaneBottom)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
-                SkipPill(
-                    windows = state.skipTimes,
-                    positionMs = { controller.positionMs },
-                    onClick = { controller.seekTo(it.endMs) }
-                )
-            }
         }
 
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -608,26 +620,42 @@ fun PlayerScreen(
 
         SpeedBoostOverlay(controller.isSpeedBoosted)
 
-        val countdown = state.upNextSeconds
-        if (countdown != null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-                UpNextCard(
-                    secondsLeft = countdown,
-                    nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
-                    nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
-                    artworkUrl = state.artworkUrl,
-                    onPlayNow = {
-                        vm.playUpNextNow(
-                            context,
-                            controller.player.currentPosition,
-                            controller.player.duration.coerceAtLeast(0L)
-                        )
-                    },
-                    onCancel = { vm.cancelUpNextCountdown() },
-                    modifier = Modifier.padding(
-                        end = 16.dp,
-                        bottom = navBarBottom + if (isLandscape) 132.dp else 148.dp
+        // Shared bottom-end stack: Up Next sits above the transient chip lane, and the lane stays
+        // outside the auto-hiding chrome, so the card can never cover SkipPill or sourceNotice.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.navigationBars),
+            contentAlignment = Alignment.BottomEnd
+        ) {
+            Column(
+                modifier = Modifier.padding(end = 16.dp, bottom = PlayerDimens.ChipLaneBottom),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val countdown = state.upNextSeconds
+                if (countdown != null) {
+                    UpNextCard(
+                        secondsLeft = countdown,
+                        nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
+                        nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
+                        artworkUrl = state.artworkUrl,
+                        compact = isLandscape,
+                        onPlayNow = {
+                            vm.playUpNextNow(
+                                context,
+                                controller.player.currentPosition,
+                                controller.player.duration.coerceAtLeast(0L)
+                            )
+                        },
+                        onCancel = { vm.cancelUpNextCountdown() }
                     )
+                }
+                state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
+                SkipPill(
+                    windows = state.skipTimes,
+                    positionMs = { controller.positionMs },
+                    onClick = { controller.seekTo(it.endMs) }
                 )
             }
         }
@@ -755,8 +783,6 @@ private fun PlaybackFailure(
 }
 
 private const val TICK_MILLIS = 250L
-private const val SEEK_STEP_MILLIS = 10_000L
-private const val SEEK_STEP_SECONDS = 10
 private const val SEEK_FEEDBACK_MILLIS = 700L
 private const val PROGRESS_SAVE_MILLIS = 5_000L
 private const val CHROME_TIMEOUT_MILLIS = 4_000L

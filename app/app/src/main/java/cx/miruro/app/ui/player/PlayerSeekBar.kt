@@ -21,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,10 +54,12 @@ import kotlin.math.roundToInt
 internal fun PlayerSeekBar(
     controller: PlayerController,
     skipTimes: List<SkipTime>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onScrubbingChanged: (Boolean) -> Unit = {}
 ) {
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    val reportScrubbing = rememberUpdatedState(onScrubbingChanged)
 
     val durationMs = controller.durationMs
     val enabled = durationMs > 0L
@@ -125,6 +128,7 @@ internal fun PlayerSeekBar(
                                 val down = awaitFirstDown()
                                 down.consume()
                                 isScrubbing = true
+                                reportScrubbing.value(true)
                                 scrubFraction =
                                     seekFractionForX(
                                         down.position.x,
@@ -151,6 +155,7 @@ internal fun PlayerSeekBar(
                                     }
                                 } finally {
                                     isScrubbing = false
+                                    reportScrubbing.value(false)
                                 }
                                 if (completed) {
                                     controller.seekTo(

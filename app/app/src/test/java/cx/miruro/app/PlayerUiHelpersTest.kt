@@ -1,17 +1,25 @@
 package cx.miruro.app
 
 import cx.miruro.app.data.SkipTime
+import cx.miruro.app.ui.player.PlayerSheet
+import cx.miruro.app.ui.player.SEEK_STEP_MILLIS
+import cx.miruro.app.ui.player.SEEK_STEP_SECONDS
+import cx.miruro.app.ui.player.backdropOverlayAlpha
 import cx.miruro.app.ui.player.formatPlaybackTime
 import cx.miruro.app.ui.player.formatRemainingTime
 import cx.miruro.app.ui.player.playerLoadingLabel
 import cx.miruro.app.ui.player.seekBufferedFraction
 import cx.miruro.app.ui.player.seekFractionForX
 import cx.miruro.app.ui.player.seekPositionMs
+import cx.miruro.app.ui.player.seekStepDescription
 import cx.miruro.app.ui.player.seekThumbX
+import cx.miruro.app.ui.player.shouldAutoHideChrome
 import cx.miruro.app.ui.player.skipMarkerRanges
+import cx.miruro.app.ui.player.topBarIsCompact
 import cx.miruro.app.ui.player.upNextCountdownFraction
 import cx.miruro.app.ui.player.upNextTargetLabel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -116,5 +124,74 @@ class PlayerUiHelpersTest {
         assertEquals("EP 7", upNextTargetLabel(nextLabel = null, nextEpisode = 7))
         assertEquals("S1 E2", upNextTargetLabel(nextLabel = "S1 E2", nextEpisode = 7))
         assertNull(upNextTargetLabel(nextLabel = null, nextEpisode = null))
+    }
+
+    @Test
+    fun chrome_auto_hides_only_when_playing_without_sheet_or_scrub() {
+        assertTrue(
+            shouldAutoHideChrome(
+                visible = true,
+                playing = true,
+                openSheet = PlayerSheet.None,
+                scrubbing = false
+            )
+        )
+        assertFalse(
+            shouldAutoHideChrome(
+                visible = true,
+                playing = true,
+                openSheet = PlayerSheet.None,
+                scrubbing = true
+            )
+        )
+        assertFalse(
+            shouldAutoHideChrome(
+                visible = true,
+                playing = false,
+                openSheet = PlayerSheet.None,
+                scrubbing = false
+            )
+        )
+        assertFalse(
+            shouldAutoHideChrome(
+                visible = false,
+                playing = true,
+                openSheet = PlayerSheet.None,
+                scrubbing = false
+            )
+        )
+        assertFalse(
+            shouldAutoHideChrome(
+                visible = true,
+                playing = true,
+                openSheet = PlayerSheet.Sources,
+                scrubbing = false
+            )
+        )
+    }
+
+    @Test
+    fun backdrop_darkens_more_when_blur_is_unavailable() {
+        assertEquals(0.72f, backdropOverlayAlpha(blurSupported = true), 0.0001f)
+        assertEquals(0.88f, backdropOverlayAlpha(blurSupported = false), 0.0001f)
+        assertTrue(backdropOverlayAlpha(false) > backdropOverlayAlpha(true))
+    }
+
+    @Test
+    fun seek_step_constants_drive_both_feedback_and_labels() {
+        assertEquals(10, SEEK_STEP_SECONDS)
+        assertEquals(SEEK_STEP_SECONDS * 1_000L, SEEK_STEP_MILLIS)
+        assertEquals("Forward 10 seconds", seekStepDescription(SEEK_STEP_SECONDS, forward = true))
+        assertEquals("Rewind 10 seconds", seekStepDescription(SEEK_STEP_SECONDS, forward = false))
+        assertEquals("Forward 5 seconds", seekStepDescription(5, forward = true))
+        assertEquals("Rewind 15 seconds", seekStepDescription(15, forward = false))
+    }
+
+    @Test
+    fun compact_top_bar_threshold_protects_narrow_titles() {
+        assertTrue(topBarIsCompact(360f))
+        assertTrue(topBarIsCompact(399f))
+        assertFalse(topBarIsCompact(400f))
+        assertFalse(topBarIsCompact(411f))
     }
 }

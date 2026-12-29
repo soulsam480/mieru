@@ -18,7 +18,6 @@ internal object PlayerTokens {
     val IconPrimary = Color.White
     val IconSecondary = Color.White.copy(alpha = 0.72f)
     val Disabled = Color.White.copy(alpha = 0.38f)
-    val BackdropOverlay = Color.Black.copy(alpha = 0.72f)
     val GlobalDim = Color.Black.copy(alpha = 0.18f)
     val SheetSurface = Color(0xFF16161B)
     val SheetSelected = Accent.copy(alpha = 0.16f)
@@ -51,3 +50,12 @@ internal object PlayerDimens {
     val SeekTouchHeight = 48.dp
     val ChipLaneBottom = 136.dp
 }
+
+private const val COMPACT_TOP_BAR_WIDTH_DP = 400f
+
+/** Narrow portrait screens drop the caption and let the title use two lines. */
+internal fun topBarIsCompact(widthDp: Float): Boolean = widthDp < COMPACT_TOP_BAR_WIDTH_DP
+
+/** Blur is unavailable on API 26-30, so darken the sharp artwork more to keep it a backdrop. */
+internal fun backdropOverlayAlpha(blurSupported: Boolean): Float =
+    if (blurSupported) 0.72f else 0.88f

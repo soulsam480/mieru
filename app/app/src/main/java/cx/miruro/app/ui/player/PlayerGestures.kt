@@ -195,6 +195,8 @@ private fun Modifier.playerGestureModifier(
     .pointerInput(Unit) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            // A child control (seek bar, chrome button) already consumed this press: not a hold.
+            if (down.isConsumed) return@awaitEachGesture
 
             // Wait out the platform long-press timeout while the finger stays put. A lift, a
             // drag or a consumed gesture ends the wait before the timeout and is not a hold.
@@ -206,6 +208,7 @@ private fun Modifier.playerGestureModifier(
                     still =
                         change != null &&
                         change.pressed &&
+                        !change.isConsumed &&
                         (change.position - down.position).getDistance() <=
                         viewConfiguration.touchSlop
                 }

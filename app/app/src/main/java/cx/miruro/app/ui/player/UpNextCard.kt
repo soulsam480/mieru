@@ -45,26 +45,32 @@ internal fun UpNextCard(
     /** Overrides "EP n" for TV episodes, e.g. "S2 E1". */
     nextLabel: String? = null,
     artworkUrl: String? = null,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val fraction = upNextCountdownFraction(secondsLeft)
+    val cardPadding = if (compact) 10.dp else 14.dp
+    val rowSpacing = if (compact) 8.dp else 12.dp
+    val sectionSpacing = if (compact) 8.dp else 12.dp
+    val artworkWidth = if (compact) 72.dp else 96.dp
+    val artworkHeight = if (compact) 40.dp else 54.dp
     Box(
         modifier = modifier
             .widthIn(max = 340.dp)
             .clip(PlayerTokens.CardShape)
             .background(PlayerTokens.GlassSurfaceStrong)
             .border(1.dp, PlayerTokens.GlassBorder, PlayerTokens.CardShape)
-            .padding(14.dp)
+            .padding(cardPadding)
     ) {
         Column {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(rowSpacing),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(width = 96.dp, height = 54.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(width = artworkWidth, height = artworkHeight)
+                        .clip(RoundedCornerShape(if (compact) 10.dp else 12.dp))
                         .background(Color.White.copy(alpha = 0.08f))
                 ) {
                     if (artworkUrl != null) {
@@ -90,7 +96,12 @@ internal fun UpNextCard(
                     Text(
                         upNextCountdownLabel(secondsLeft),
                         color = Color.White,
-                        style = MaterialTheme.typography.titleMedium,
+                        style =
+                            if (compact) {
+                                MaterialTheme.typography.titleSmall
+                            } else {
+                                MaterialTheme.typography.titleMedium
+                            },
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -107,7 +118,7 @@ internal fun UpNextCard(
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(sectionSpacing))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -127,7 +138,7 @@ internal fun UpNextCard(
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(sectionSpacing))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),

@@ -3,8 +3,16 @@ package cx.miruro.app.ui.player
 import cx.miruro.app.data.SkipTime
 import kotlin.math.roundToLong
 
+/** Shared seek step used by double-tap, the center cluster and the screen feedback. */
+internal const val SEEK_STEP_SECONDS = 10
+internal const val SEEK_STEP_MILLIS = SEEK_STEP_SECONDS * 1_000L
+
 /** A skip window expressed as fractions of the total duration, for seeking markers. */
 internal data class SeekMarkerRange(val startFraction: Float, val endFraction: Float)
+
+/** Accessible label for the ±step center control; label and description share [seconds]. */
+internal fun seekStepDescription(seconds: Int, forward: Boolean): String =
+    if (forward) "Forward $seconds seconds" else "Rewind $seconds seconds"
 
 /** Fraction 0..1 on the track for a horizontal pointer [x], respecting the track inset. */
 internal fun seekFractionForX(x: Float, width: Float, insetPx: Float): Float {

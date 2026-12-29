@@ -259,15 +259,16 @@ internal fun PlayerPlayPauseButton(
     }
 }
 
-/** Glass circular-arrow disc for the center cluster's ±10 second controls. */
+/** Glass circular-arrow disc for the center cluster's ±step controls. */
 @Composable
 internal fun PlayerSeekByButton(
+    seconds: Int,
     forward: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     diameter: Dp = 52.dp
 ) {
-    val description = if (forward) "Forward 10 seconds" else "Rewind 10 seconds"
+    val description = seekStepDescription(seconds, forward)
     Box(
         modifier = modifier
             .size(diameter)
@@ -322,7 +323,7 @@ internal fun PlayerSeekByButton(
             drawPath(path, color = Color.White)
         }
         Text(
-            "10",
+            seconds.toString(),
             color = Color.White,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold
@@ -344,9 +345,19 @@ internal fun PlayerCenterCluster(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 20.dp)
     ) {
-        PlayerSeekByButton(forward = false, onClick = onSeekBack, diameter = sideSize)
+        PlayerSeekByButton(
+            seconds = SEEK_STEP_SECONDS,
+            forward = false,
+            onClick = onSeekBack,
+            diameter = sideSize
+        )
         PlayerPlayPauseButton(controller = controller, compact = compact)
-        PlayerSeekByButton(forward = true, onClick = onSeekForward, diameter = sideSize)
+        PlayerSeekByButton(
+            seconds = SEEK_STEP_SECONDS,
+            forward = true,
+            onClick = onSeekForward,
+            diameter = sideSize
+        )
     }
 }
 

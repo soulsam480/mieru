@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -68,6 +69,14 @@ internal enum class PlayerSheet {
     Speed
 }
 
+/** Chrome auto-hides only while playing, with no sheet open and no active seek scrub. */
+internal fun shouldAutoHideChrome(
+    visible: Boolean,
+    playing: Boolean,
+    openSheet: PlayerSheet,
+    scrubbing: Boolean
+): Boolean = visible && playing && openSheet == PlayerSheet.None && !scrubbing
+
 /** Transient chrome state: visibility, which sheet is open, chosen tracks. */
 @Stable
 internal class PlayerChromeState(
@@ -75,6 +84,7 @@ internal class PlayerChromeState(
 ) {
     var visible by mutableStateOf(true)
     var openSheet by mutableStateOf(PlayerSheet.None)
+    var scrubbing by mutableStateOf(false)
     var subtitleLanguage by mutableStateOf<String?>(preferredSubtitleLanguage)
 
     /**
@@ -107,20 +117,28 @@ internal fun PlayerTopBar(
 ) {
     val scrimHeight =
         if (landscape) PlayerDimens.TopScrimLandscape else PlayerDimens.TopScrimPortrait
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = scrimHeight)
             .background(PlayerTokens.ScrimTop)
     ) {
+        val compactBar = topBarIsCompact(maxWidth.value)
+        val horizontalPadding = if (compactBar) 6.dp else 10.dp
+        val buttonSpacing = if (compactBar) 2.dp else 4.dp
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 12.dp)
+                .padding(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = 8.dp,
+                    bottom = 12.dp
+                )
                 .height(PlayerDimens.TopBarHeight),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(buttonSpacing)
         ) {
             PlayerGlassIconButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -128,22 +146,28 @@ internal fun PlayerTopBar(
                 onClick = onBack
             )
 
-            Column(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = if (compactBar) 0.dp else 2.dp)
+            ) {
                 Text(
                     title.ifBlank { "Now playing" },
                     color = Color.White,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = if (compactBar) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    caption ?: ("EP $episode" + (provider?.let { " · $it" } ?: "")),
-                    color = PlayerTokens.IconSecondary,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (!compactBar) {
+                    Text(
+                        caption ?: ("EP $episode" + (provider?.let { " · $it" } ?: "")),
+                        color = PlayerTokens.IconSecondary,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (onOpenInfo != null) {
@@ -185,6 +209,7 @@ internal fun PlayerBottomBar(
     hasSources: Boolean,
     skipTimes: List<SkipTime>,
     landscape: Boolean,
+    onScrubbingChanged: (Boolean) -> Unit,
     onOpenSheet: (PlayerSheet) -> Unit
 ) {
     Box(
@@ -206,7 +231,11 @@ internal fun PlayerBottomBar(
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
         ) {
-            PlayerSeekBar(controller = controller, skipTimes = skipTimes)
+            PlayerSeekBar(
+                controller = controller,
+                skipTimes = skipTimes,
+                onScrubbingChanged = onScrubbingChanged
+            )
             Spacer(Modifier.height(2.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
