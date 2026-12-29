@@ -25,8 +25,14 @@ Material 3, and Media3/ExoPlayer.
   rows carry progress.
 - **Progressive source resolution.** Playback starts on the first healthy stream while remaining
   providers and servers keep resolving, appending sources to the player live without reopening it.
-- **Player and subtitles.** ExoPlayer playback with quality choices, Sub/Dub audio preference,
-  gesture controls, intro/outro skip, up-next countdown, and embedded or OpenSubtitles tracks.
+- **Fullscreen landscape player.** Play always opens a flat, immersive landscape player with dark
+  gradients and Mieru's `#7C5CFF` accent: title and episode context, fixed Info/Prev/Next slots,
+  compact `-10` / play-pause / `+10` rings, a seek bar with buffered range and skip markers, and a
+  bottom row for Episodes, Speed, Sources, Subtitles, Audio, and Quality/Auto. Brightness and volume
+  use left/right swipe gestures with a HUD; Back or Info exits in one step.
+- **TV episodes and progress.** Progress is stored locally per show, season, and episode. Continue
+  Watching follows the latest unfinished episode per show, and the in-player Episodes sheet jumps
+  between seasons and episodes without leaving the player.
 - **Local and account-free.** Resume positions, continue watching, watchlist, and share links are
   stored on device. No account is required.
 - **In-app updates.** Checks GitHub releases and installs `app-release.apk` through the Android
@@ -56,7 +62,10 @@ through an offscreen WebView that is destroyed once the playlist URL is captured
 direct DASH/HEVC path.
 
 A bounded first-segment HLS check filters dead placeholder sources before playback. The Quality
-sheet offers Auto, per-server resolutions, and HLS master-playlist variants.
+sheet exposes all real ExoPlayer video renditions plus the current source's URL or master qualities
+(including Vidy playlists and discrete qualities), with one Auto row for adaptive/master playback,
+bitrate fallback labels, and deduplicated, sorted options. A single real quality is shown honestly
+without a duplicate Auto row, and re-picking the current quality leaves playback unchanged.
 
 Failed providers stay visible in the source list as `Unavailable` or `No working source` instead of
 being dropped. When playback fails, Mieru falls back across remaining options with a loop guard,
@@ -65,10 +74,26 @@ on the error overlay.
 
 ### Player and subtitles
 
-The player exposes Source, CC, Audio, Quality, and Speed sheets; Audio honors the Sub/Dub preference
-in Settings. Subtitle tracks have size, color, background, and outline styling. Controls include
-double-tap ±10 s seek, brightness and volume drag gestures, hold-to-boost, a skip intro/outro pill
-with optional auto-skip, an up-next countdown, and MediaSession controls.
+Playback always opens in immersive landscape with no portrait layout and no fullscreen toggle; Back
+or Info exits in one step. The flat chrome uses dark top and bottom gradients, a background top-left
+Back button, title/episode context, fixed `Info | Prev | Next` slots, and compact 44dp `-10` /
+play-pause / `+10` rings in 48dp touch targets. A thin 1dp seek bar shows the buffered range,
+intro/outro skip markers, a scrub tooltip, and elapsed/remaining time.
+
+The bottom action row opens dark sheets for Episodes, Speed, Sources, Subtitles, Audio, and
+Quality/Auto. The Episodes sheet is available for TV and Anime: TV offers season chips with
+on-demand loading and retry, and newest-first rows with thumbnails, episode numbers, titles, dates,
+runtimes, progress bars, and a current marker; Anime lists the current show's episodes newest-first,
+hides placeholders, and dims unreleased rows with their air dates. Selecting an episode switches in
+place while preserving source preference and progress, and finished episodes restart at zero. The Up
+Next countdown pauses while the picker is open and resumes on close without a selection; the sheet
+is hidden for movies.
+
+Audio honors the Sub/Dub preference in Settings. Subtitle tracks have size, color, background, and
+outline styling. Controls include double-tap ±10 s seek, left/right swipe gestures for brightness
+and volume with an on-screen HUD (no left brightness rail), hold-to-boost, a skip intro/outro pill
+with optional auto-skip, TV Prev/Next navigation, an up-next countdown, and MediaSession controls.
+Flat overlays cover Up Next, skip/notice states, loading, and errors.
 
 Subtitles include embedded and side-loaded tracks plus OpenSubtitles through the keyless public
 Stremio addon (`opensubtitles-v3.strem.io`). Tracks are ranked per language, rejecting invalid,
@@ -82,10 +107,14 @@ offline mode.
 ### Library, settings, and updates
 
 Resume positions per episode and movie, continue watching, watchlist, and share links are stored
-locally; no account is required. Settings edit Miruro-compatible source URLs (default
-`https://www.miruro.cx`) and the 1waves site URL (default `https://www.1waves.gd`), along with
-Sub/Dub preference, auto-skip, and updates. The source list can be tested, added to, removed, and
-reset from Settings.
+locally; no account is required. TV progress is tracked per show, season, and episode: Continue
+Watching shows the latest unfinished episode per show, stays visible when one episode finishes while
+others remain, and promotes an episode as soon as it opens or auto-plays next. Prev and earlier
+seasons let you move backwards; TV detail shows episode progress bars, resumes saved positions, and
+the TV tab refreshes on return. Unknown-duration streams still save progress. All progress remains
+device-local. Settings edit Miruro-compatible source URLs (default `https://www.miruro.cx`), the
+1waves site URL (default `https://www.1waves.gd`), Sub/Dub preference, auto-skip, and updates. The
+source list can be tested, added to, removed, and reset from Settings.
 
 Updates check GitHub's latest release, download `app-release.apk`, and install it through the
 Android package installer. New versions use the same release signer and keep local data.
