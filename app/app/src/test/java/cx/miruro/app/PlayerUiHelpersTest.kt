@@ -4,6 +4,7 @@ import cx.miruro.app.data.SkipTime
 import cx.miruro.app.ui.player.PlayerSheet
 import cx.miruro.app.ui.player.SEEK_STEP_MILLIS
 import cx.miruro.app.ui.player.SEEK_STEP_SECONDS
+import cx.miruro.app.ui.player.actionRowIsCompact
 import cx.miruro.app.ui.player.brightnessFromSystemLevel
 import cx.miruro.app.ui.player.formatPlaybackTime
 import cx.miruro.app.ui.player.formatRemainingTime
@@ -186,6 +187,16 @@ class PlayerUiHelpersTest {
         assertTrue(topBarIsCompact(399f))
         assertFalse(topBarIsCompact(400f))
         assertFalse(topBarIsCompact(411f))
+    }
+
+    @Test
+    fun action_row_compacts_and_scrolls_when_six_actions_are_present() {
+        assertTrue(actionRowIsCompact(360f, showEpisodes = true))
+        assertTrue(actionRowIsCompact(411f, showEpisodes = true))
+        assertTrue(actionRowIsCompact(479f, showEpisodes = true))
+        assertFalse(actionRowIsCompact(480f, showEpisodes = true))
+        assertTrue(actionRowIsCompact(360f, showEpisodes = false))
+        assertFalse(actionRowIsCompact(411f, showEpisodes = false))
     }
 
     @Test

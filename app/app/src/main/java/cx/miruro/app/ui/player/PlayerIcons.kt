@@ -73,6 +73,14 @@ internal object PlayerIcons {
             "M4,5h16v11H4zM8,20h8M12,16v4"
         )
 
+    val Episodes: ImageVector =
+        filled(
+            "Episodes",
+            "M4,6H2v14c0,1.1 0.9,2 2,2h14v-2H4V6zM20,2H8c-1.1,0 -2,0.9 -2,2v12" +
+                "c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2z" +
+                "M12,14.5v-9l6,4.5 -6,4.5z"
+        )
+
     private fun filled(name: String, pathData: String): ImageVector = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,

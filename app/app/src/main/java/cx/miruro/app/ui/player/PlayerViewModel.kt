@@ -34,11 +34,9 @@ import cx.miruro.app.data.parseSkipTimes
 import cx.miruro.app.data.previousEpisodeNumber
 import cx.miruro.app.ui.media.PlaybackResolver
 import cx.miruro.app.ui.media.ResolvedPlayback
+import cx.miruro.app.ui.media.watchedByEpisode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -160,6 +158,8 @@ class PlayerViewModel(
     private val _state =
         MutableStateFlow(initialState(animeId, animeTitle, startEpisode, direct))
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+    private val _pickerState = MutableStateFlow<EpisodePickerState>(EpisodePickerState.Hidden)
+    internal val pickerState: StateFlow<EpisodePickerState> = _pickerState.asStateFlow()
 
     private var cover: String? = null
     private val fallback = PlayerSourceFallback()
@@ -177,6 +177,12 @@ class PlayerViewModel(
     private var tvEpisodes: Map<Int, List<MediaEpisode>> = emptyMap()
     private val tvLoadingSeasons = mutableSetOf<Int>()
     private var tvDetailLoading = false
+    private var tvDetailError: String? = null
+    private val tvSeasonErrors = mutableMapOf<Int, String>()
+    private var tvNavSeason: Int? = null
+    private var pickerSelectedSeason: Int? = null
+    private var animeEpisodesLoading = false
+    private var animeEpisodesError: String? = null
 
     init {
         if (direct == null) {
@@ -287,13 +293,14 @@ class PlayerViewModel(
         }
 
         val media = _state.value.mediaId
+        val fetchEpisodes = _state.value.episodes.isEmpty() && !animeEpisodesLoading
+        if (fetchEpisodes) {
+            animeEpisodesLoading = true
+            animeEpisodesError = null
+        }
         viewModelScope.launch {
-            if (_state.value.episodes.isEmpty()) {
-                runCatching { api.episodes(media) }.onSuccess { envelope ->
-                    _state.update {
-                        it.copy(episodes = envelope.data.sortedBy { e -> e.episodeNumber })
-                    }
-                }
+            if (fetchEpisodes) {
+                fetchAnimeEpisodes(media)
             }
 
             val play = runCatching { api.play(media, episode) }
@@ -322,7 +329,8 @@ class PlayerViewModel(
                     options = options,
                     skipTimes = skipTimes,
                     selected = 0,
-                    startPositionMs = progress.positionOf(media, episode),
+                    startPositionMs =
+                        episodeStartPositionMs(progress.progressOf(media, episode)),
                     artworkUrl = cover,
                     loading = false,
                     error =
@@ -332,6 +340,32 @@ class PlayerViewModel(
                             else -> "No playable stream for this episode"
                         }
                 )
+            }
+        }
+    }
+
+    private suspend fun fetchAnimeEpisodes(media: String) {
+        try {
+            val envelope = api.episodes(media)
+            if (_state.value.mediaId == media) {
+                animeEpisodesError = null
+                _state.update {
+                    it.copy(episodes = envelope.data.sortedBy { episode -> episode.episodeNumber })
+                }
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            if (_state.value.mediaId == media) {
+                animeEpisodesError = error.message ?: error.javaClass.simpleName
+            }
+        } finally {
+            animeEpisodesLoading = false
+            val current = _state.value
+            if (current.mediaId == media &&
+                current.episodePickerMode() == EpisodePickerMode.ANIME
+            ) {
+                publishAnimePicker(current)
             }
         }
     }
@@ -499,7 +533,212 @@ class PlayerViewModel(
     fun cancelUpNextCountdown() {
         upNextCountdownJob?.cancel()
         upNextCountdownJob = null
-        _state.update { if (it.upNextSeconds == null) it else it.copy(upNextSeconds = null) }
+        _state.update { it.cancellingUpNextCountdown() }
+    }
+
+    /** Opens the episode sheet: cancel auto-next and prepare the current title's list. */
+    fun onEpisodePickerOpened() {
+        cancelUpNextCountdown()
+        val current = _state.value
+        when (current.episodePickerMode()) {
+            EpisodePickerMode.TV -> openTvPicker(current)
+            EpisodePickerMode.ANIME -> publishAnimePicker(current)
+            null -> _pickerState.value = EpisodePickerState.Hidden
+        }
+    }
+
+    /** Switches the TV picker to [season], loading its episodes on demand when not cached. */
+    fun selectTvPickerSeason(season: Int) {
+        val current = _state.value
+        if (!current.isTvEmbed) return
+        pickerSelectedSeason = season
+        val cached = tvEpisodes[season]
+        val watched =
+            watchedByEpisode(progress, MediaKind.TV, current.mediaId, season, cached.orEmpty())
+        val base =
+            _pickerState.value as? EpisodePickerState.Tv
+                ?: EpisodePickerState.Tv(seasons = tvSeasons, selectedSeason = season)
+        _pickerState.value =
+            base.selectingSeason(
+                season = season,
+                cachedEpisodes = cached,
+                watched = watched,
+                currentSeason = current.season,
+                currentEpisode = current.episode
+            )
+        if (cached == null && season !in tvLoadingSeasons) {
+            val shows = oneShows
+            if (shows != null) {
+                requestLoadTvSeason(shows, current.mediaId, season)
+            } else {
+                _pickerState.value =
+                    (_pickerState.value as? EpisodePickerState.Tv)
+                        ?.copy(
+                            episodesLoading = false,
+                            episodesError = "Episode list unavailable"
+                        ) ?: _pickerState.value
+            }
+        }
+    }
+
+    /** Retries the failed TV season/detail fetch or Anime episode list fetch. */
+    fun retryEpisodePicker() {
+        val current = _state.value
+        when (current.episodePickerMode()) {
+            EpisodePickerMode.TV -> retryTvPicker(current)
+            EpisodePickerMode.ANIME -> retryAnimeEpisodes(current)
+            null -> Unit
+        }
+    }
+
+    private fun openTvPicker(current: PlayerUiState) {
+        val selected = defaultPickerSeason(tvSeasons, current.season)
+        pickerSelectedSeason = selected
+        val shows = oneShows
+        if (shows != null) {
+            if (tvSeasons.isEmpty() && tvDetailError == null) {
+                requestTvDetail(shows, current.mediaId)
+            }
+            if (
+                selected !in tvEpisodes &&
+                selected !in tvLoadingSeasons &&
+                tvSeasonErrors[selected] == null
+            ) {
+                requestLoadTvSeason(shows, current.mediaId, selected)
+            }
+        } else if (tvSeasons.isEmpty() && tvDetailError == null) {
+            tvDetailError = "Episode list unavailable"
+        }
+        publishTvPicker()
+    }
+
+    private fun retryTvPicker(current: PlayerUiState) {
+        val selected = pickerSelectedSeason ?: defaultPickerSeason(tvSeasons, current.season)
+        pickerSelectedSeason = selected
+        tvDetailError = null
+        tvSeasonErrors.remove(selected)
+        val shows = oneShows
+        if (shows != null) {
+            if (tvSeasons.isEmpty()) requestTvDetail(shows, current.mediaId)
+            requestLoadTvSeason(shows, current.mediaId, selected)
+        } else if (tvSeasons.isEmpty()) {
+            tvDetailError = "Episode list unavailable"
+        }
+        publishTvPicker()
+    }
+
+    private fun retryAnimeEpisodes(current: PlayerUiState) {
+        if (current.episodes.isNotEmpty() || animeEpisodesLoading) {
+            publishAnimePicker(current)
+            return
+        }
+        animeEpisodesLoading = true
+        animeEpisodesError = null
+        publishAnimePicker(current)
+        viewModelScope.launch { fetchAnimeEpisodes(current.mediaId) }
+    }
+
+    private fun publishTvPicker() {
+        val current = _state.value
+        if (!current.isTvEmbed) return
+        val selected = pickerSelectedSeason ?: return
+        val episodes = tvEpisodes[selected]
+        val watched =
+            watchedByEpisode(progress, MediaKind.TV, current.mediaId, selected, episodes.orEmpty())
+        val seasonsLoading = tvSeasons.isEmpty() && tvDetailLoading
+        val episodesLoading =
+            selected in tvLoadingSeasons || (episodes == null && seasonsLoading)
+        _pickerState.value =
+            tvPickerState(
+                seasons = tvSeasons,
+                selectedSeason = selected,
+                episodes = episodes,
+                watched = watched,
+                currentSeason = current.season,
+                currentEpisode = current.episode,
+                seasonsLoading = seasonsLoading,
+                episodesLoading = episodesLoading,
+                seasonsError = if (tvSeasons.isEmpty()) tvDetailError else null,
+                episodesError = if (!episodesLoading) tvSeasonErrors[selected] else null
+            )
+    }
+
+    private fun publishAnimePicker(current: PlayerUiState) {
+        val watched =
+            current.episodes
+                .mapNotNull { episode ->
+                    progress.progressOf(current.mediaId, episode.number)?.let {
+                        episode.number to it
+                    }
+                }
+                .toMap()
+        val empty = current.episodes.isEmpty()
+        _pickerState.value =
+            EpisodePickerState.Anime(
+                items =
+                    animePickerItems(
+                        episodes = current.episodes,
+                        currentEpisode = current.episode,
+                        watched = watched
+                    ),
+                loading = empty && animeEpisodesLoading,
+                error = if (empty && !animeEpisodesLoading) animeEpisodesError else null
+            )
+    }
+
+    /**
+     * Plays a picker target in place. Returns false while loading/streamless, for movies, or
+     * when the target is not in the loaded data; the current episode returns true without
+     * restarting playback.
+     */
+    fun selectEpisode(
+        context: Context,
+        season: Int,
+        episode: Int,
+        positionMs: Long,
+        durationMs: Long
+    ): Boolean {
+        val current = _state.value
+        val mode = current.episodePickerMode() ?: return false
+        val targetSeason = if (mode == EpisodePickerMode.TV) season else current.season
+        val exists =
+            when (mode) {
+                EpisodePickerMode.TV -> tvEpisodeExists(tvEpisodes, targetSeason, episode)
+
+                EpisodePickerMode.ANIME ->
+                    animeEpisodeSelectable(current.episodes, episode)
+            }
+        return when (
+            episodeSelectionOutcome(
+                state = current,
+                season = targetSeason,
+                episode = episode,
+                exists = exists
+            )
+        ) {
+            EpisodeSelectionOutcome.IGNORED -> false
+
+            EpisodeSelectionOutcome.CURRENT -> true
+
+            EpisodeSelectionOutcome.SWITCH -> {
+                cancelUpNextCountdown()
+                when (mode) {
+                    EpisodePickerMode.TV ->
+                        switchTvEpisode(
+                            context,
+                            EpisodeTarget(targetSeason, episode),
+                            positionMs,
+                            durationMs
+                        )
+
+                    EpisodePickerMode.ANIME -> {
+                        recordProgress(current.progressSnapshot(), positionMs, durationMs)
+                        load(episode)
+                    }
+                }
+                true
+            }
+        }
     }
 
     /** One-shot Play now / zero-tick action: claim the countdown, then play the next episode. */
@@ -566,7 +805,10 @@ class PlayerViewModel(
         cancelResolution()
         fallback.reset()
         val media = outgoing.mediaId
-        val startMs = progress.positionOf(MediaKind.TV.name, media, target.season, target.episode)
+        val startMs =
+            episodeStartPositionMs(
+                progress.progressOf(MediaKind.TV.name, media, target.season, target.episode)
+            )
         val generation = ++episodeGeneration
         preference = SourcePreferenceState(selector)
         promotableSourceIds = emptySet()
@@ -713,70 +955,84 @@ class PlayerViewModel(
     private fun ensureTvNavigation(season: Int) {
         val current = _state.value
         if (!current.isTvEmbed) return
-        val shows = oneShows ?: return
-        val media = current.mediaId
-        val needDetail = tvSeasons.isEmpty() && !tvDetailLoading
-        val adjacent =
-            if (tvSeasons.isEmpty()) emptyList() else adjacentSeasonNumbers(tvSeasons, season)
-        val seasonsToLoad =
-            (listOf(season) + adjacent)
-                .distinct()
-                .filter { it !in tvEpisodes && it !in tvLoadingSeasons }
-        if (!needDetail && seasonsToLoad.isEmpty()) {
+        tvNavSeason = season
+        val shows = oneShows
+        if (shows == null) {
             refreshTvTargets()
             return
         }
+        requestTvDetail(shows, current.mediaId)
+        requestTvNavigationSeasons(shows, current.mediaId, season)
+        refreshTvTargets()
+    }
 
+    private fun requestTvNavigationSeasons(shows: OneShowsApi, media: String, season: Int) {
+        val adjacent =
+            if (tvSeasons.isEmpty()) emptyList() else adjacentSeasonNumbers(tvSeasons, season)
+        (listOf(season) + adjacent)
+            .distinct()
+            .forEach { requestLoadTvSeason(shows, media, it) }
+    }
+
+    private fun requestTvDetail(shows: OneShowsApi, media: String) {
+        if (tvSeasons.isNotEmpty() || tvDetailLoading) return
+        tvDetailLoading = true
+        tvDetailError = null
+        publishTvPicker()
         viewModelScope.launch {
-            if (needDetail) {
-                tvDetailLoading = true
-                try {
-                    val detail = shows.detail(media, MediaKind.TV)
-                    if (_state.value.mediaId == media) {
-                        tvSeasons = detail.seasons
+            try {
+                val detail = shows.detail(media, MediaKind.TV)
+                if (_state.value.mediaId == media) {
+                    tvSeasons = detail.seasons
+                    tvDetailError = null
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (_state.value.mediaId == media) {
+                    tvDetailError = error.message ?: error.javaClass.simpleName
+                }
+            } finally {
+                tvDetailLoading = false
+                if (_state.value.mediaId == media) {
+                    tvNavSeason?.let {
+                        requestTvNavigationSeasons(shows, media, it)
+                        refreshTvTargets()
                     }
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Exception) {
-                    // Season metadata unavailable: boundary navigation stays hidden.
-                } finally {
-                    tvDetailLoading = false
+                    pickerSelectedSeason?.let { requestLoadTvSeason(shows, media, it) }
+                    publishTvPicker()
                 }
             }
-            val afterDetail =
-                (
-                    seasonsToLoad +
-                        if (tvSeasons.isNotEmpty() && _state.value.mediaId == media) {
-                            adjacentSeasonNumbers(tvSeasons, season)
-                        } else {
-                            emptyList()
-                        }
-                    )
-                    .distinct()
-                    .filter { it !in tvEpisodes && it !in tvLoadingSeasons }
-            coroutineScope {
-                afterDetail
-                    .map { seasonNumber -> async { loadTvSeason(shows, media, seasonNumber) } }
-                    .awaitAll()
-            }
-            refreshTvTargets()
         }
     }
 
-    private suspend fun loadTvSeason(shows: OneShowsApi, media: String, season: Int) {
+    private fun requestLoadTvSeason(shows: OneShowsApi, media: String, season: Int) {
         if (season in tvEpisodes || season in tvLoadingSeasons) return
         tvLoadingSeasons += season
+        tvSeasonErrors.remove(season)
+        publishTvPicker()
+        viewModelScope.launch { fetchTvSeason(shows, media, season) }
+    }
+
+    private suspend fun fetchTvSeason(shows: OneShowsApi, media: String, season: Int) {
         try {
             val episodes = shows.season(media, season).sortedBy { it.number }
             if (_state.value.mediaId == media) {
                 tvEpisodes = tvEpisodes + (season to episodes)
+                tvSeasonErrors.remove(season)
             }
         } catch (cancel: CancellationException) {
             throw cancel
-        } catch (_: Exception) {
-            // Leave a failed season unloaded so a later navigation attempt can retry it.
+        } catch (error: Exception) {
+            if (_state.value.mediaId == media) {
+                tvSeasonErrors[season] = error.message ?: error.javaClass.simpleName
+            }
         } finally {
             tvLoadingSeasons -= season
+            if (_state.value.mediaId == media) {
+                refreshTvTargets()
+                publishTvPicker()
+            }
         }
     }
 

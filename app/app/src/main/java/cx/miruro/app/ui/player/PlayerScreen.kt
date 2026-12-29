@@ -97,6 +97,7 @@ fun PlayerScreen(
         )
     }
     val state by vm.state.collectAsStateWithLifecycle()
+    val pickerState by vm.pickerState.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val view = LocalView.current
@@ -609,10 +610,14 @@ fun PlayerScreen(
                     state.options.size > 1 ||
                         state.pendingSources.isNotEmpty() ||
                         state.unavailableSources.isNotEmpty(),
+                showEpisodes = state.showsEpisodePicker(),
                 skipTimes = state.skipTimes,
                 landscape = isLandscape,
                 onScrubbingChanged = reportChromeInteraction,
-                onOpenSheet = { chrome.openSheet = it }
+                onOpenSheet = { sheet ->
+                    if (sheet == PlayerSheet.Episodes) vm.onEpisodePickerOpened()
+                    chrome.openSheet = sheet
+                }
             )
         }
 
@@ -754,6 +759,18 @@ fun PlayerScreen(
         onStyleChange = { updated ->
             subtitleStyle = updated
             styles.saveSubtitleStyle(updated)
+        },
+        pickerState = pickerState,
+        onSelectPickerSeason = vm::selectTvPickerSeason,
+        onRetryPicker = vm::retryEpisodePicker,
+        onSelectPickerEpisode = { season, episode ->
+            vm.selectEpisode(
+                context,
+                season,
+                episode,
+                controller.player.currentPosition,
+                controller.player.duration.coerceAtLeast(0L)
+            )
         }
     )
 }

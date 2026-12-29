@@ -2,6 +2,7 @@ package cx.miruro.app.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -58,6 +59,7 @@ import cx.miruro.app.ui.DarkColors
 
 internal enum class PlayerSheet {
     None,
+    Episodes,
     Sources,
     Subtitles,
     SubtitleStyle,
@@ -208,6 +210,7 @@ internal fun PlayerBottomBar(
     chrome: PlayerChromeState,
     qualityActionLabel: String,
     hasSources: Boolean,
+    showEpisodes: Boolean,
     skipTimes: List<SkipTime>,
     landscape: Boolean,
     onScrubbingChanged: (Boolean) -> Unit,
@@ -243,12 +246,35 @@ internal fun PlayerBottomBar(
             )
             Spacer(Modifier.height(4.dp))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val compactActions = topBarIsCompact(maxWidth.value)
+                val compactActions = actionRowIsCompact(maxWidth.value, showEpisodes)
+                val actionScroll = rememberScrollState()
+                val rowModifier =
+                    if (compactActions) {
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(actionScroll)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = rowModifier,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement =
+                        if (compactActions) {
+                            Arrangement.spacedBy(6.dp)
+                        } else {
+                            Arrangement.SpaceBetween
+                        }
                 ) {
+                    if (showEpisodes) {
+                        PlayerFlatAction(
+                            icon = PlayerIcons.Episodes,
+                            label = "Episodes",
+                            contentDescription = "Episodes",
+                            onClick = { onOpenSheet(PlayerSheet.Episodes) },
+                            compact = compactActions
+                        )
+                    }
                     val speed = formatSpeed(controller.playbackSpeed)
                     PlayerFlatAction(
                         icon = PlayerIcons.Speed,
@@ -328,7 +354,11 @@ internal fun PlayerSheets(
     pendingSources: List<String> = emptyList(),
     unavailableSources: List<String> = emptyList(),
     currentStream: ResolvedStream? = null,
-    onSelectQuality: (String) -> Unit = {}
+    onSelectQuality: (String) -> Unit = {},
+    pickerState: EpisodePickerState = EpisodePickerState.Hidden,
+    onSelectPickerSeason: (Int) -> Unit = {},
+    onRetryPicker: () -> Unit = {},
+    onSelectPickerEpisode: (Int, Int) -> Boolean = { _, _ -> false }
 ) {
     val open = chrome.openSheet
     if (open == PlayerSheet.None) return
@@ -348,6 +378,15 @@ internal fun PlayerSheets(
             dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
             when (open) {
+                PlayerSheet.Episodes -> EpisodePickerContent(
+                    state = pickerState,
+                    onSelectSeason = onSelectPickerSeason,
+                    onRetry = onRetryPicker,
+                    onSelectEpisode = { season, episode ->
+                        if (onSelectPickerEpisode(season, episode)) dismiss()
+                    }
+                )
+
                 PlayerSheet.Sources -> SheetContent("Sources") {
                     val availableUrls = options.mapTo(HashSet()) { it.stream.url }
                     options.forEachIndexed { index, option ->

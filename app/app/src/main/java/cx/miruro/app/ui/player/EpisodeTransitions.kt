@@ -85,6 +85,10 @@ internal fun PlayerUiState.claimUpNextAction(): UpNextClaim {
     return UpNextClaim(copy(upNextSeconds = null), true)
 }
 
+/** Clears an active countdown so a waking tick or later claim cannot switch episodes. */
+internal fun PlayerUiState.cancellingUpNextCountdown(): PlayerUiState =
+    if (upNextSeconds == null) this else copy(upNextSeconds = null)
+
 /** Applies a late preferred-source switch, promoting it beside the selected row. */
 internal fun PlayerUiState.withAutoSelection(index: Int, positionMs: Long?): PlayerUiState {
     val promoted = options.getOrNull(index) ?: return this
