@@ -1,23 +1,34 @@
 package cx.miruro.app.ui.player
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -29,16 +40,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.Tracks
+import coil3.compose.AsyncImage
 import cx.miruro.app.data.AutoSkipStore
 import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.PlaybackPrefsStore
@@ -375,6 +393,38 @@ fun PlayerScreen(
         }
     }
 
+    val failure =
+        playbackErrorUi(
+            stateError = state.error,
+            controllerError = controller.lastError,
+            hasStream = state.stream != null,
+            optionCount = state.options.size,
+            // Embed episodes can be re-resolved from the player, so retry is always offered.
+            isDirect = false
+        )
+    val isLandscape =
+        LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isPortrait = !isLandscape
+    val navBarBottom =
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val showChrome = chrome.visible && failure == null
+    val hasPrevious = vm.hasPreviousEpisode()
+    val hasNext = vm.hasNextEpisode()
+    val navSlots =
+        episodeNavSlots(
+            isTvEmbed = state.isTvEmbed,
+            loading = state.loading,
+            hasPreviousTarget = hasPrevious,
+            hasNextTarget = hasNext
+        )
+    val slidePx = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val loadingCaption =
+        playerLoadingLabel(
+            loading = state.loading,
+            hasStream = state.stream != null,
+            buffering = controller.isBuffering
+        )
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -401,110 +451,146 @@ fun PlayerScreen(
                 onHoldEnd = controller::endSpeedBoost
             )
     ) {
+        if (isPortrait) {
+            state.artworkUrl?.let { artwork ->
+                AsyncImage(
+                    model = artwork,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().blur(36.dp)
+                )
+                Box(Modifier.fillMaxSize().background(PlayerTokens.BackdropOverlay))
+            }
+        }
+
         PlayerSurface(controller, subtitleStyle, chrome.visible, Modifier.fillMaxSize())
 
-        val failure =
-            playbackErrorUi(
-                stateError = state.error,
-                controllerError = controller.lastError,
-                hasStream = state.stream != null,
-                optionCount = state.options.size,
-                // Embed episodes can be re-resolved from the player, so retry is always offered.
-                isDirect = false
-            )
-
-        if (state.loading && failure == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-            }
-        }
-
-        // Hidden chrome still needs a spinner: a seek into an unbuffered spot looks frozen.
-        if (!chrome.visible && controller.isBuffering && state.stream != null && failure == null) {
-            Box(Modifier.align(Alignment.Center)) {
-                CircularProgressIndicator(
-                    color = Color.White.copy(alpha = 0.85f),
-                    strokeWidth = 3.dp,
-                    modifier = Modifier.size(38.dp)
-                )
-            }
-        }
-
         if (chrome.visible && failure == null) {
-            Box(Modifier.align(Alignment.Center)) {
-                PlayPauseButton(controller)
-            }
+            Box(Modifier.fillMaxSize().background(PlayerTokens.GlobalDim))
+        }
 
-            val hasPrevious = vm.hasPreviousEpisode()
-            val hasNext = vm.hasNextEpisode()
-            val navSlots =
-                episodeNavSlots(
-                    isTvEmbed = state.isTvEmbed,
-                    loading = state.loading,
-                    hasPreviousTarget = hasPrevious,
-                    hasNextTarget = hasNext
-                )
-            Box(Modifier.align(Alignment.TopCenter)) {
-                PlayerTopBar(
-                    title = state.title,
-                    episode = state.episode,
-                    provider = state.stream?.provider,
-                    caption = state.caption,
-                    isFullscreen = isFullscreen,
-                    onBack = onBack,
-                    onPreviousEpisode =
-                        if (navSlots.previousEnabled && hasPrevious) {
-                            {
-                                vm.playPrevious(
-                                    context,
-                                    controller.player.currentPosition,
-                                    controller.player.duration.coerceAtLeast(0L)
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    onNextEpisode =
-                        if (navSlots.nextEnabled && hasNext) {
-                            {
-                                vm.playNext(
-                                    context,
-                                    controller.player.currentPosition,
-                                    controller.player.duration.coerceAtLeast(0L)
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                    onToggleFullscreen = { isFullscreen = !isFullscreen },
-                    onOpenInfo = onOpenInfo,
-                    showPreviousEpisode = navSlots.showPrevious,
-                    showNextEpisode = navSlots.showNext
-                )
-            }
+        // Unified glass loading/buffering spinner; hidden-chrome buffering uses the same treatment.
+        if (failure == null && loadingCaption != null && (state.loading || !chrome.visible)) {
+            PlayerLoadingOverlay(
+                caption = loadingCaption,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
 
-            Box(Modifier.align(Alignment.BottomCenter)) {
-                PlayerBottomBar(
-                    controller = controller,
-                    chrome = chrome,
-                    hasSources =
-                        state.options.size > 1 ||
-                            state.pendingSources.isNotEmpty() ||
-                            state.unavailableSources.isNotEmpty(),
-                    onOpenSheet = { chrome.openSheet = it }
-                )
-            }
+        AnimatedVisibility(
+            visible = showChrome,
+            enter =
+                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideInVertically(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
+            exit =
+                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideOutVertically(tween(CHROME_ANIMATION_MILLIS)) { -slidePx },
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+        ) {
+            PlayerTopBar(
+                title = state.title,
+                episode = state.episode,
+                provider = state.stream?.provider,
+                caption = state.caption,
+                isFullscreen = isFullscreen,
+                onBack = onBack,
+                onPreviousEpisode =
+                    if (navSlots.previousEnabled && hasPrevious) {
+                        {
+                            vm.playPrevious(
+                                context,
+                                controller.player.currentPosition,
+                                controller.player.duration.coerceAtLeast(0L)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                onNextEpisode =
+                    if (navSlots.nextEnabled && hasNext) {
+                        {
+                            vm.playNext(
+                                context,
+                                controller.player.currentPosition,
+                                controller.player.duration.coerceAtLeast(0L)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                onToggleFullscreen = { isFullscreen = !isFullscreen },
+                onOpenInfo = onOpenInfo,
+                showPreviousEpisode = navSlots.showPrevious,
+                showNextEpisode = navSlots.showNext,
+                landscape = isLandscape
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showChrome && !state.loading,
+            enter =
+                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideInVertically(tween(CHROME_ANIMATION_MILLIS)) { slidePx },
+            exit =
+                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideOutVertically(tween(CHROME_ANIMATION_MILLIS)) { slidePx },
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            PlayerCenterCluster(
+                controller = controller,
+                compact = isLandscape,
+                onSeekBack = {
+                    controller.seekBy(-SEEK_STEP_MILLIS)
+                    controller.refreshPosition()
+                },
+                onSeekForward = {
+                    controller.seekBy(SEEK_STEP_MILLIS)
+                    controller.refreshPosition()
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showChrome,
+            enter =
+                fadeIn(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideInVertically(tween(CHROME_ANIMATION_MILLIS)) { slidePx },
+            exit =
+                fadeOut(tween(CHROME_ANIMATION_MILLIS)) +
+                    slideOutVertically(tween(CHROME_ANIMATION_MILLIS)) { slidePx },
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        ) {
+            PlayerBottomBar(
+                controller = controller,
+                chrome = chrome,
+                hasSources =
+                    state.options.size > 1 ||
+                        state.pendingSources.isNotEmpty() ||
+                        state.unavailableSources.isNotEmpty(),
+                skipTimes = state.skipTimes,
+                landscape = isLandscape,
+                onOpenSheet = { chrome.openSheet = it }
+            )
         }
 
         // Above the bottom bar, but outside its auto-hiding block: it outlives the chrome.
-        SkipPill(
-            windows = state.skipTimes,
-            positionMs = { controller.positionMs },
-            onClick = { controller.seekTo(it.endMs) },
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 104.dp)
-        )
+                .padding(end = 16.dp, bottom = navBarBottom + PlayerDimens.ChipLaneBottom)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                state.sourceNotice?.let { notice -> PlayerNoticeChip(notice) }
+                SkipPill(
+                    windows = state.skipTimes,
+                    positionMs = { controller.positionMs },
+                    onClick = { controller.seekTo(it.endMs) }
+                )
+            }
+        }
 
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             GestureHudOverlay(gestures.hud)
@@ -522,28 +608,14 @@ fun PlayerScreen(
 
         SpeedBoostOverlay(controller.isSpeedBoosted)
 
-        state.sourceNotice?.let { notice ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                Text(
-                    notice,
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier
-                        .padding(bottom = 96.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.75f))
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-        }
-
         val countdown = state.upNextSeconds
         if (countdown != null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
                 UpNextCard(
                     secondsLeft = countdown,
                     nextEpisode = if (state.isTvEmbed) null else vm.nextEpisode(),
                     nextLabel = if (state.isTvEmbed) state.nextTarget?.label else null,
+                    artworkUrl = state.artworkUrl,
                     onPlayNow = {
                         vm.playUpNextNow(
                             context,
@@ -551,7 +623,11 @@ fun PlayerScreen(
                             controller.player.duration.coerceAtLeast(0L)
                         )
                     },
-                    onCancel = { vm.cancelUpNextCountdown() }
+                    onCancel = { vm.cancelUpNextCountdown() },
+                    modifier = Modifier.padding(
+                        end = 16.dp,
+                        bottom = navBarBottom + if (isLandscape) 132.dp else 148.dp
+                    )
                 )
             }
         }
@@ -620,21 +696,59 @@ private fun PlaybackFailure(
         contentAlignment = Alignment.Center
     ) {
         Column(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .widthIn(max = 360.dp)
+                .clip(PlayerTokens.CardShape)
+                .background(PlayerTokens.GlassSurfaceStrong)
+                .border(1.dp, PlayerTokens.GlassBorder, PlayerTokens.CardShape)
+                .padding(horizontal = 16.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Cannot play this episode", color = Color.White)
+            Icon(
+                Icons.Filled.Warning,
+                contentDescription = null,
+                tint = PlayerTokens.Danger,
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                "Cannot play this episode",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center
+            )
             Text(
                 error.message,
-                color = Color.White.copy(alpha = 0.65f),
-                style = MaterialTheme.typography.bodySmall
+                color = PlayerTokens.IconSecondary,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (error.canRetry) TextButton(onClick = onRetry) { Text("Retry") }
-                if (error.canChooseSource) {
-                    TextButton(onClick = onChooseSource) { Text("Choose source") }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (error.canRetry) {
+                    PlayerPillButton(
+                        label = "Retry",
+                        onClick = onRetry,
+                        tone = PlayerButtonTone.Accent
+                    )
                 }
-                TextButton(onClick = onBack) { Text("Back") }
+                if (error.canChooseSource) {
+                    PlayerPillButton(
+                        label = "Choose source",
+                        onClick = onChooseSource,
+                        tone = PlayerButtonTone.Glass
+                    )
+                }
+                PlayerPillButton(
+                    label = "Back",
+                    onClick = onBack,
+                    tone = PlayerButtonTone.TextOnly
+                )
             }
         }
     }
@@ -646,39 +760,9 @@ private const val SEEK_STEP_SECONDS = 10
 private const val SEEK_FEEDBACK_MILLIS = 700L
 private const val PROGRESS_SAVE_MILLIS = 5_000L
 private const val CHROME_TIMEOUT_MILLIS = 4_000L
+private const val CHROME_ANIMATION_MILLIS = 180
 private const val HUD_TIMEOUT_MILLIS = 800L
 private const val SOURCE_NOTICE_MILLIS = 2_500L
-
-/** Big translucent play/pause in the middle, like every other video app. */
-@Composable
-private fun PlayPauseButton(controller: PlayerController) {
-    Box(
-        modifier = Modifier
-            .size(74.dp)
-            .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.45f))
-            .clickable(onClick = controller::togglePlayPause),
-        contentAlignment = Alignment.Center
-    ) {
-        when {
-            // A stalled decoder is not a paused video: show that it is loading.
-            controller.isBuffering -> CircularProgressIndicator(
-                color = Color.White,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(34.dp)
-            )
-
-            controller.isPlaying -> PauseGlyph()
-
-            else -> Icon(
-                Icons.Filled.PlayArrow,
-                contentDescription = "Play",
-                tint = Color.White,
-                modifier = Modifier.size(42.dp)
-            )
-        }
-    }
-}
 
 /** Title / subtitle / artwork for the notification-shade media controls. */
 private fun PlayerUiState.mediaMetadata(

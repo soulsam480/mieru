@@ -1,0 +1,120 @@
+package cx.miruro.app
+
+import cx.miruro.app.data.SkipTime
+import cx.miruro.app.ui.player.formatPlaybackTime
+import cx.miruro.app.ui.player.formatRemainingTime
+import cx.miruro.app.ui.player.playerLoadingLabel
+import cx.miruro.app.ui.player.seekBufferedFraction
+import cx.miruro.app.ui.player.seekFractionForX
+import cx.miruro.app.ui.player.seekPositionMs
+import cx.miruro.app.ui.player.seekThumbX
+import cx.miruro.app.ui.player.skipMarkerRanges
+import cx.miruro.app.ui.player.upNextCountdownFraction
+import cx.miruro.app.ui.player.upNextTargetLabel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Pure helpers introduced by the video player redesign. */
+class PlayerUiHelpersTest {
+
+    @Test
+    fun remaining_time_uses_a_negative_clock_and_clamps() {
+        assertEquals(
+            "-34:22",
+            formatRemainingTime(positionMs = 1_350_000L, durationMs = 3_412_000L)
+        )
+        assertEquals("-1:04:09", formatRemainingTime(positionMs = 0L, durationMs = 3_849_000L))
+        assertEquals("-0:00", formatRemainingTime(positionMs = 120_000L, durationMs = 120_000L))
+        assertEquals("-0:00", formatRemainingTime(positionMs = 200_000L, durationMs = 120_000L))
+        assertEquals("-0:00", formatRemainingTime(positionMs = 10_000L, durationMs = 0L))
+        assertEquals("22:30", formatPlaybackTime(1_350_000L))
+    }
+
+    @Test
+    fun seek_math_maps_pointer_and_thumb_positions_with_inset() {
+        assertEquals(0f, seekFractionForX(x = 8f, width = 408f, insetPx = 8f), 0.0001f)
+        assertEquals(0.5f, seekFractionForX(x = 204f, width = 408f, insetPx = 8f), 0.0001f)
+        assertEquals(1f, seekFractionForX(x = 400f, width = 408f, insetPx = 8f), 0.0001f)
+        assertEquals(0f, seekFractionForX(x = -20f, width = 408f, insetPx = 8f), 0.0001f)
+        assertEquals(1f, seekFractionForX(x = 999f, width = 408f, insetPx = 8f), 0.0001f)
+
+        assertEquals(8f, seekThumbX(fraction = 0f, width = 408f, insetPx = 8f), 0.0001f)
+        assertEquals(204f, seekThumbX(fraction = 0.5f, width = 408f, insetPx = 8f), 0.0001f)
+        assertEquals(400f, seekThumbX(fraction = 1f, width = 408f, insetPx = 8f), 0.0001f)
+        assertEquals(8f, seekThumbX(fraction = -1f, width = 408f, insetPx = 8f), 0.0001f)
+    }
+
+    @Test
+    fun seek_position_clamps_and_handles_unknown_duration() {
+        assertEquals(300_000L, seekPositionMs(fraction = 0.5f, durationMs = 600_000L))
+        assertEquals(0L, seekPositionMs(fraction = -0.2f, durationMs = 600_000L))
+        assertEquals(600_000L, seekPositionMs(fraction = 1.5f, durationMs = 600_000L))
+        assertEquals(0L, seekPositionMs(fraction = 0.5f, durationMs = 0L))
+    }
+
+    @Test
+    fun buffered_fraction_tracks_the_known_range() {
+        assertEquals(0.25f, seekBufferedFraction(30_000L, 120_000L), 0.0001f)
+        assertEquals(1f, seekBufferedFraction(200_000L, 120_000L), 0.0001f)
+        assertEquals(0f, seekBufferedFraction(-5_000L, 120_000L), 0.0001f)
+        assertEquals(0f, seekBufferedFraction(30_000L, 0L), 0.0001f)
+    }
+
+    @Test
+    fun skip_markers_clip_windows_and_drop_invalid_ones() {
+        val windows =
+            listOf(
+                SkipTime("op", 10_000L, 40_000L),
+                SkipTime("ed", 90_000L, 120_000L),
+                SkipTime("early", -5_000L, 20_000L),
+                SkipTime("bad", 50_000L, 50_000L),
+                SkipTime("after", 110_000L, 130_000L)
+            )
+        val ranges = skipMarkerRanges(windows, durationMs = 100_000L)
+        assertEquals(3, ranges.size)
+        assertEquals(0.1f, ranges[0].startFraction, 0.0001f)
+        assertEquals(0.4f, ranges[0].endFraction, 0.0001f)
+        assertEquals(0.9f, ranges[1].startFraction, 0.0001f)
+        assertEquals(1f, ranges[1].endFraction, 0.0001f)
+        assertEquals(0f, ranges[2].startFraction, 0.0001f)
+        assertEquals(0.2f, ranges[2].endFraction, 0.0001f)
+        assertTrue(skipMarkerRanges(windows, durationMs = 0L).isEmpty())
+    }
+
+    @Test
+    fun loading_label_matches_loading_and_buffering_state() {
+        assertEquals(
+            "Resolving sources…",
+            playerLoadingLabel(loading = true, hasStream = false, buffering = true)
+        )
+        assertEquals(
+            "Resolving sources…",
+            playerLoadingLabel(loading = true, hasStream = false, buffering = false)
+        )
+        assertEquals(
+            "Buffering",
+            playerLoadingLabel(loading = true, hasStream = true, buffering = false)
+        )
+        assertEquals(
+            "Buffering",
+            playerLoadingLabel(loading = false, hasStream = true, buffering = true)
+        )
+        assertNull(playerLoadingLabel(loading = false, hasStream = true, buffering = false))
+    }
+
+    @Test
+    fun up_next_fraction_and_target_label_keep_existing_copy() {
+        assertEquals(0f, upNextCountdownFraction(5), 0.0001f)
+        assertEquals(0.4f, upNextCountdownFraction(3), 0.0001f)
+        assertEquals(1f, upNextCountdownFraction(0), 0.0001f)
+        assertEquals(1f, upNextCountdownFraction(-4), 0.0001f)
+        assertEquals(0f, upNextCountdownFraction(99), 0.0001f)
+
+        assertEquals("S2 E6", upNextTargetLabel(nextLabel = "S2 E6", nextEpisode = null))
+        assertEquals("EP 7", upNextTargetLabel(nextLabel = null, nextEpisode = 7))
+        assertEquals("S1 E2", upNextTargetLabel(nextLabel = "S1 E2", nextEpisode = 7))
+        assertNull(upNextTargetLabel(nextLabel = null, nextEpisode = null))
+    }
+}

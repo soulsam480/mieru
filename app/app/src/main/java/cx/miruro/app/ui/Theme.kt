@@ -7,9 +7,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-private val Accent = Color(0xFF7C5CFF)
+internal val Accent = Color(0xFF7C5CFF)
 
-private val DarkColors = darkColorScheme(
+internal val DarkColors = darkColorScheme(
     primary = Accent,
     onPrimary = Color.White,
     primaryContainer = Color(0xFF2B2058),

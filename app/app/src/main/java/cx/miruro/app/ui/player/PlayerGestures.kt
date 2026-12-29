@@ -3,6 +3,7 @@ package cx.miruro.app.ui.player
 import android.content.Context
 import android.media.AudioManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -10,10 +11,13 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -229,6 +233,8 @@ internal fun GestureHudOverlay(hud: GestureHud?) {
             modifier = Modifier
                 .width(190.dp)
                 .clip(RoundedCornerShape(16.dp))
+                .background(PlayerTokens.GlassSurface)
+                .border(1.dp, PlayerTokens.GlassBorder, RoundedCornerShape(16.dp))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -245,7 +251,7 @@ internal fun GestureHudOverlay(hud: GestureHud?) {
             LinearProgressIndicator(
                 progress = { hud.fraction.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
+                color = PlayerTokens.Accent,
                 trackColor = Color.White.copy(alpha = 0.25f)
             )
         }
@@ -263,7 +269,9 @@ internal fun SeekFeedbackOverlay(feedback: SeekFeedback?, alignment: Alignment) 
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                .clip(RoundedCornerShape(50))
+                .background(PlayerTokens.GlassSurfaceStrong)
+                .border(1.dp, PlayerTokens.GlassBorder, RoundedCornerShape(50))
                 .padding(horizontal = 20.dp, vertical = 10.dp)
         )
     }
@@ -274,16 +282,23 @@ internal fun SeekFeedbackOverlay(feedback: SeekFeedback?, alignment: Alignment) 
 internal fun SpeedBoostOverlay(boosted: Boolean) {
     if (!boosted) return
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(top = 72.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
         Text(
             "2× speed",
             color = Color.White,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
-                .padding(top = 72.dp)
-                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50))
-                .padding(horizontal = 14.dp, vertical = 7.dp)
+                .clip(RoundedCornerShape(50))
+                .background(PlayerTokens.GlassSurfaceStrong)
+                .border(1.dp, PlayerTokens.GlassBorder, RoundedCornerShape(50))
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         )
     }
 }

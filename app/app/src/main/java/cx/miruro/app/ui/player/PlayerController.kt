@@ -80,6 +80,8 @@ internal class PlayerController(context: Context) {
         private set
     var positionMs by mutableLongStateOf(0L)
         private set
+    var bufferedPositionMs by mutableLongStateOf(0L)
+        private set
     var durationMs by mutableLongStateOf(0L)
         private set
     var videoGroups by mutableStateOf<List<Tracks.Group>>(emptyList())
@@ -186,6 +188,7 @@ internal class PlayerController(context: Context) {
         restore: TrackRestore? = null
     ) {
         lastError = null
+        bufferedPositionMs = 0L
         restoredAudio = null
         restoredText = null
         pendingRestore = restore
@@ -215,6 +218,7 @@ internal class PlayerController(context: Context) {
     /** Called from a UI ticker; cheap enough to run twice a second. */
     fun refreshPosition() {
         positionMs = player.currentPosition.coerceAtLeast(0L)
+        bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L)
         val reported = player.duration
         if (reported > 0) {
             durationMs = reported
