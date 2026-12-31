@@ -34,8 +34,8 @@ android {
         applicationId = "cx.miruro.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.8.0"
+        versionCode = 22
+        versionName = "1.9.0"
     }
 
     signingConfigs {
