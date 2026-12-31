@@ -195,6 +195,13 @@ object SlateIcons {
         "m3 21 7-7",
         "M9 21H3v-6"
     )
+    val Minimize2: ImageVector = icon(
+        "Minimize2",
+        "m14 10 7-7",
+        "M20 10h-6V4",
+        "m3 21 7-7",
+        "M4 14h6v6"
+    )
     val SkipBack: ImageVector = icon(
         "SkipBack",
         "M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029" +

@@ -45,7 +45,8 @@ internal fun PlayerFlatIconButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     iconSize: Dp = 22.dp,
-    tint: Color = PlayerTokens.IconPrimary
+    tint: Color = PlayerTokens.IconPrimary,
+    alignTop: Boolean = false
 ) {
     val interaction =
         if (enabled) {
@@ -60,10 +61,11 @@ internal fun PlayerFlatIconButton(
                 }
             }
         }
+    val shape = if (alignTop) RoundedCornerShape(0.dp) else CircleShape
     Box(
         modifier = modifier
             .size(PlayerDimens.TouchTarget)
-            .clip(CircleShape)
+            .clip(shape)
             .then(interaction)
             .semantics(mergeDescendants = true) {
                 this.contentDescription = contentDescription
@@ -72,7 +74,7 @@ internal fun PlayerFlatIconButton(
                     disabled()
                 }
             },
-        contentAlignment = Alignment.Center
+        contentAlignment = if (alignTop) Alignment.TopCenter else Alignment.Center
     ) {
         Icon(
             imageVector = icon,

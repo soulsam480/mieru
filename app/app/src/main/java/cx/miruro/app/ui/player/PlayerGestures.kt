@@ -22,12 +22,16 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import cx.miruro.app.ui.PlayerColors
@@ -49,7 +53,19 @@ internal enum class ScreenZone { Left, Center, Right }
 internal data class SeekFeedback(val seconds: Int)
 
 internal const val MIN_BRIGHTNESS = 0.02f
+internal const val PINCH_FILL_ZOOM = 1.15f
+internal const val PINCH_FIT_ZOOM = 0.85f
 private const val DEFAULT_BRIGHTNESS = 0.5f
+
+/**
+ * Resolves a cumulative pinch zoom to a fill state: at or above [PINCH_FILL_ZOOM] fills, at or
+ * below [PINCH_FIT_ZOOM] fits, and the dead zone keeps [current] so mild pinches do nothing.
+ */
+internal fun pinchFillTarget(zoom: Float, current: Boolean): Boolean = when {
+    zoom >= PINCH_FILL_ZOOM -> true
+    zoom <= PINCH_FIT_ZOOM -> false
+    else -> current
+}
 
 /** Normalises the system 0..255 screen brightness setting to the per-window 0..1 range. */
 internal fun brightnessFromSystemLevel(level: Int): Float =
@@ -152,18 +168,30 @@ internal class GestureController(context: Context) {
     }
 }
 
+private class GestureGuard {
+    /** True from the second finger down until a fresh single-pointer gesture begins. */
+    var multiTouch: Boolean = false
+}
+
 @Composable
 internal fun Modifier.playerGestures(
     gestures: GestureController,
+    fillScreen: Boolean,
     onTap: () -> Unit,
     onDoubleTap: (ScreenZone) -> Unit,
     onHoldStart: () -> Unit,
-    onHoldEnd: () -> Unit
+    onHoldEnd: () -> Unit,
+    onPinchFill: (Boolean) -> Unit
 ): Modifier {
     // Rebuild the detectors after a rotation: otherwise the zone maths keep using the old bounds.
     val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
+    val fillState = rememberUpdatedState(fillScreen)
+    val guard = remember { GestureGuard() }
     return playerGestureModifier(
         gestures = gestures,
+        fillState = fillState,
+        guard = guard,
+        onPinchFill = onPinchFill,
         onTap = onTap,
         onDoubleTap = onDoubleTap,
         onHoldStart = onHoldStart,
@@ -174,6 +202,9 @@ internal fun Modifier.playerGestures(
 
 private fun Modifier.playerGestureModifier(
     gestures: GestureController,
+    fillState: State<Boolean>,
+    guard: GestureGuard,
+    onPinchFill: (Boolean) -> Unit,
     onTap: () -> Unit,
     onDoubleTap: (ScreenZone) -> Unit,
     onHoldStart: () -> Unit,
@@ -181,29 +212,91 @@ private fun Modifier.playerGestureModifier(
     orientationKey: Int
 ): Modifier = this
     .pointerInput(Unit) {
+        awaitPointerEventScope {
+            var previousPressed = 0
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val pressed = event.changes.count { it.pressed }
+                if (pressed > 1) {
+                    guard.multiTouch = true
+                } else if (pressed == 1 && previousPressed == 0) {
+                    guard.multiTouch = false
+                }
+                previousPressed = pressed
+            }
+        }
+    }
+    .pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            var pinchActive = false
+            var initialDistance = 0f
+            var fill = fillState.value
+            while (true) {
+                val event = awaitPointerEvent()
+                val pressed = event.changes.filter { it.pressed }
+                if (pressed.isEmpty()) break
+                if (pressed.size == 2) {
+                    val distance = (pressed[0].position - pressed[1].position).getDistance()
+                    if (distance > 0f) {
+                        if (!pinchActive) {
+                            pinchActive = true
+                            initialDistance = distance
+                            fill = fillState.value
+                        }
+                        val zoom = distance / initialDistance
+                        val target = pinchFillTarget(zoom, fill)
+                        if (target != fill) {
+                            fill = target
+                            onPinchFill(target)
+                        }
+                    }
+                } else if (pressed.size == 1 && pinchActive) {
+                    event.changes.forEach { it.consume() }
+                    break
+                }
+                if (pinchActive) {
+                    event.changes.forEach { it.consume() }
+                }
+            }
+        }
+    }
+    .pointerInput(Unit) {
         detectVerticalDragGestures(
-            onDragStart = { offset -> gestures.beginDrag(offset.x, size.width.toFloat()) },
+            onDragStart = { offset ->
+                if (!guard.multiTouch) {
+                    gestures.beginDrag(offset.x, size.width.toFloat())
+                }
+            },
             onDragEnd = { gestures.endDrag() },
             onDragCancel = { gestures.endDrag() }
         ) { change, dragAmount ->
-            change.consume()
-            // Use the short side so the gesture feels the same in portrait and landscape.
-            val span = minOf(size.width, size.height).toFloat().coerceAtLeast(1f)
-            gestures.drag(-dragAmount / span)
+            if (guard.multiTouch) {
+                gestures.endDrag()
+            } else {
+                change.consume()
+                // Use the short side so the gesture feels the same in portrait and landscape.
+                val span = minOf(size.width, size.height).toFloat().coerceAtLeast(1f)
+                gestures.drag(-dragAmount / span)
+            }
         }
     }
     .pointerInput(Unit) {
         detectTapGestures(
-            onTap = { onTap() },
+            onTap = {
+                if (!guard.multiTouch) onTap()
+            },
             onDoubleTap = { offset ->
-                val width = size.width.toFloat()
-                onDoubleTap(
-                    when {
-                        offset.x < width / 3f -> ScreenZone.Left
-                        offset.x > width * 2f / 3f -> ScreenZone.Right
-                        else -> ScreenZone.Center
-                    }
-                )
+                if (!guard.multiTouch) {
+                    val width = size.width.toFloat()
+                    onDoubleTap(
+                        when {
+                            offset.x < width / 3f -> ScreenZone.Left
+                            offset.x > width * 2f / 3f -> ScreenZone.Right
+                            else -> ScreenZone.Center
+                        }
+                    )
+                }
             },
             // Only there to stop a hold from also counting as a tap; the hold itself is timed
             // below so that it has a release to restore the speed on.
@@ -214,16 +307,18 @@ private fun Modifier.playerGestureModifier(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             // A child control (seek bar, chrome button) already consumed this press: not a hold.
-            if (down.isConsumed) return@awaitEachGesture
+            if (down.isConsumed || guard.multiTouch) return@awaitEachGesture
 
             // Wait out the platform long-press timeout while the finger stays put. A lift, a
-            // drag or a consumed gesture ends the wait before the timeout and is not a hold.
+            // drag, a second finger or a consumed gesture ends the wait before the timeout and is
+            // not a hold.
             val stoppedEarly = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                 var still = true
                 while (still) {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id }
                     still =
+                        !guard.multiTouch &&
                         change != null &&
                         change.pressed &&
                         !change.isConsumed &&
@@ -233,13 +328,14 @@ private fun Modifier.playerGestureModifier(
                 true
             }
             if (stoppedEarly != null) return@awaitEachGesture
+            if (guard.multiTouch) return@awaitEachGesture
 
             onHoldStart()
             // Hold until the finger lifts; losing the pointer counts as a release too.
             while (true) {
                 val event = awaitPointerEvent()
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) break
+                if (!change.pressed || guard.multiTouch) break
             }
             onHoldEnd()
         }
