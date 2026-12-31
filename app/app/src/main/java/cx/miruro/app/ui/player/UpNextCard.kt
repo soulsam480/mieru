@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -25,12 +24,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import cx.miruro.app.ui.PlayerColors
+import cx.miruro.app.ui.SlateTypography
 
 /**
  * Shown when an episode reaches its end and another one follows. The countdown lives in the
@@ -74,8 +73,7 @@ internal fun UpNextCard(
                     Text(
                         upNextCountdownLabel(secondsLeft),
                         color = Color.White,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        style = SlateTypography.SheetRowTitle,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -129,9 +127,7 @@ private fun UpNextEyebrow() {
     Text(
         "UP NEXT",
         color = PlayerTokens.IconSecondary,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.2.sp
+        style = SlateTypography.SpotlightEyebrow
     )
 }
 
@@ -140,7 +136,7 @@ private fun UpNextTarget(targetLabel: String) {
     Text(
         "$targetLabel · starts on its own",
         color = PlayerTokens.IconSecondary,
-        style = MaterialTheme.typography.labelSmall,
+        style = SlateTypography.SubtitleAction,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis
     )
@@ -154,7 +150,7 @@ private fun UpNextCountdownBar(secondsLeft: Int) {
             .fillMaxWidth()
             .height(4.dp)
             .clip(PlayerTokens.PillShape)
-            .background(Color.White.copy(alpha = 0.16f))
+            .background(PlayerColors.White20)
             .semantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
             }

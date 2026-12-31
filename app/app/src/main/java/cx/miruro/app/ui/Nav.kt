@@ -1,22 +1,35 @@
 package cx.miruro.app.ui
 
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -29,6 +42,7 @@ import androidx.navigation.navArgument
 import cx.miruro.app.MiruroApp
 import cx.miruro.app.data.embed.PlaybackHandoff
 import cx.miruro.app.data.oneshows.MediaKind
+import cx.miruro.app.ui.components.SlateIcons
 import cx.miruro.app.ui.detail.DetailScreen
 import cx.miruro.app.ui.library.LibraryScreen
 import cx.miruro.app.ui.list.ListScreen
@@ -37,11 +51,13 @@ import cx.miruro.app.ui.media.ShowDetailScreen
 import cx.miruro.app.ui.media.ShowsScreen
 import cx.miruro.app.ui.player.FullscreenEffect
 import cx.miruro.app.ui.player.PlayerScreen
+import cx.miruro.app.ui.search.SearchScreen
 import cx.miruro.app.ui.settings.SettingsScreen
 
 private const val ROUTE_ANIME = "anime"
 private const val ROUTE_SHOWS_TV = "shows/tv"
 private const val ROUTE_SHOWS_MOVIE = "shows/movie"
+private const val ROUTE_SEARCH = "search"
 private const val ROUTE_SHOW_DETAIL =
     "shows/{kind}/{id}?title={title}&season={season}&episode={episode}&resume={resume}"
 private const val ROUTE_SETTINGS = "settings"
@@ -54,9 +70,9 @@ private data class Section(val route: String, val label: String, val icon: Image
 
 private val sections =
     listOf(
-        Section(ROUTE_ANIME, "Anime", Icons.Filled.PlayArrow),
-        Section(ROUTE_SHOWS_TV, "TV", Icons.AutoMirrored.Filled.List),
-        Section(ROUTE_SHOWS_MOVIE, "Movies", Icons.Filled.Star)
+        Section(ROUTE_ANIME, "Anime", SlateIcons.Clapperboard),
+        Section(ROUTE_SHOWS_TV, "TV", SlateIcons.Tv),
+        Section(ROUTE_SHOWS_MOVIE, "Movies", SlateIcons.Film)
     )
 
 @Composable
@@ -69,11 +85,18 @@ fun MiruroNavHost(app: MiruroApp) {
     if (route == ROUTE_PLAYER || route == ROUTE_EMBED_PLAYER) {
         FullscreenEffect()
     }
+    var searchOrigin by rememberSaveable { mutableStateOf(ROUTE_ANIME) }
     val showSections =
-        route == ROUTE_ANIME || route == ROUTE_SHOWS_TV || route == ROUTE_SHOWS_MOVIE
+        route == ROUTE_ANIME ||
+            route == ROUTE_SHOWS_TV ||
+            route == ROUTE_SHOWS_MOVIE ||
+            route == ROUTE_SEARCH
     val selectedSection =
         when {
             route == ROUTE_ANIME || route == ROUTE_SHOWS_TV || route == ROUTE_SHOWS_MOVIE -> route
+
+            // Search keeps the section it was opened from highlighted.
+            route == ROUTE_SEARCH -> searchOrigin
 
             // A detail page keeps its section highlighted.
             route == ROUTE_SHOW_DETAIL ->
@@ -91,16 +114,10 @@ fun MiruroNavHost(app: MiruroApp) {
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showSections) {
-                NavigationBar {
-                    sections.forEach { section ->
-                        NavigationBarItem(
-                            selected = section.route == selectedSection,
-                            onClick = { nav.switchSection(section.route) },
-                            icon = { Icon(section.icon, contentDescription = null) },
-                            label = { Text(section.label) }
-                        )
-                    }
-                }
+                SlateBottomBar(
+                    selectedRoute = selectedSection,
+                    onSelect = { sectionRoute -> nav.switchSection(sectionRoute) }
+                )
             }
         }
     ) { padding ->
@@ -115,6 +132,10 @@ fun MiruroNavHost(app: MiruroApp) {
                     progress = app.progress,
                     onOpenSettings = { nav.navigate(ROUTE_SETTINGS) },
                     onOpenLibrary = { nav.navigate(ROUTE_LIBRARY) },
+                    onOpenSearch = {
+                        searchOrigin = ROUTE_ANIME
+                        nav.navigate(ROUTE_SEARCH)
+                    },
                     updates = app.updates,
                     onOpenAnime = { anime ->
                         nav.navigate("detail/${anime.id}?title=${Uri.encode(anime.title.best())}")
@@ -158,7 +179,11 @@ fun MiruroNavHost(app: MiruroApp) {
                         nav.navigate(showDetailRoute(card.id, "TV", card.title))
                     },
                     onOpenLibrary = { nav.navigate(ROUTE_LIBRARY) },
-                    onOpenSettings = { nav.navigate(ROUTE_SETTINGS) }
+                    onOpenSettings = { nav.navigate(ROUTE_SETTINGS) },
+                    onOpenSearch = {
+                        searchOrigin = ROUTE_SHOWS_TV
+                        nav.navigate(ROUTE_SEARCH)
+                    }
                 )
             }
 
@@ -178,7 +203,27 @@ fun MiruroNavHost(app: MiruroApp) {
                         nav.navigate(showDetailRoute(card.id, "MOVIE", card.title))
                     },
                     onOpenLibrary = { nav.navigate(ROUTE_LIBRARY) },
-                    onOpenSettings = { nav.navigate(ROUTE_SETTINGS) }
+                    onOpenSettings = { nav.navigate(ROUTE_SETTINGS) },
+                    onOpenSearch = {
+                        searchOrigin = ROUTE_SHOWS_MOVIE
+                        nav.navigate(ROUTE_SEARCH)
+                    }
+                )
+            }
+
+            composable(ROUTE_SEARCH) {
+                SearchScreen(
+                    api = app.api,
+                    oneShows = app.oneShows,
+                    onOpenLibrary = { nav.navigate(ROUTE_LIBRARY) },
+                    onOpenSettings = { nav.navigate(ROUTE_SETTINGS) },
+                    onOpenAnime = { anime ->
+                        nav.navigate("detail/${anime.id}?title=${Uri.encode(anime.title.best())}")
+                    },
+                    onOpenMedia = { card ->
+                        val kind = if (card.kind == MediaKind.MOVIE) "MOVIE" else "TV"
+                        nav.navigate(showDetailRoute(card.id, kind, card.title))
+                    }
                 )
             }
 
@@ -327,6 +372,69 @@ fun MiruroNavHost(app: MiruroApp) {
                     },
                     oneShows = app.oneShows
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlateBottomBar(selectedRoute: String?, onSelect: (String) -> Unit) {
+    val colors = SlateTheme.colors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surface)
+            .navigationBarsPadding()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(colors.line)
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(59.dp)
+                .padding(horizontal = 10.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            sections.forEach { section ->
+                val selected = section.route == selectedRoute
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .widthIn(max = 116.dp)
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelect(section.route) }
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = section.icon,
+                        contentDescription = null,
+                        tint = if (selected) colors.accent else colors.text3,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = section.label,
+                        style =
+                            if (selected) {
+                                SlateTypography.TabLabelActive
+                            } else {
+                                SlateTypography.TabLabelInactive
+                            },
+                        color = if (selected) colors.accentText else colors.text2,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }

@@ -34,6 +34,15 @@ Mangayomi is licensed under the Apache License, Version 2.0. If any of its sourc
 into this project, that copy must keep its copyright and licence notices, and this notice must be
 updated to say which files are derived from it.
 
+### Manrope
+- Project: Manrope — https://github.com/googlefonts/manrope
+- Licence: SIL Open Font License, Version 1.1 — https://openfontlicense.org
+- Copyright: 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope)
+
+The static Manrope weights (500, 600, 700, 800) are bundled in `app/app/src/main/res/font/`
+as `manrope_medium.ttf`, `manrope_semibold.ttf`, `manrope_bold.ttf`, and
+`manrope_extrabold.ttf`.
+
 ### Everything else
 
 - Media3 / ExoPlayer, Jetpack Compose, OkHttp, kotlinx.serialization, Coil — Apache License 2.0

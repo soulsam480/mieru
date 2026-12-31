@@ -1,84 +1,41 @@
 package cx.miruro.app.ui.list
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import cx.miruro.app.data.AiringEntry
 import cx.miruro.app.data.Anime
+import java.util.Locale
 
-@Composable
-internal fun AnimeCard(anime: Anime, airing: AiringEntry?, onClick: () -> Unit) {
-    Column(Modifier.clickable(onClick = onClick)) {
-        Card(
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-        ) {
-            AsyncImage(
-                model = anime.coverUrl,
-                contentDescription = anime.title.best(),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(2f / 3f)
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            anime.title.best(),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
-            lineHeight = MaterialTheme.typography.bodySmall.lineHeight
-        )
-        Text(
-            airing?.let { "EP ${it.episode} · ${relativeAired(it.airAt)}" } ?: metaLine(anime),
-            style = MaterialTheme.typography.labelSmall,
-            color =
-                if (airing != null) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
+/** "TV", "Movie" and friends for Slate meta lines; TV_SHORT folds into TV as before. */
+internal fun animeFormatLabel(format: String?): String? = when (format?.uppercase()) {
+    null, "" -> null
+    "TV", "TV_SHORT" -> "TV"
+    "MOVIE" -> "Movie"
+    "SPECIAL" -> "Special"
+    "OVA" -> "OVA"
+    "ONA" -> "ONA"
+    "MUSIC" -> "Music"
+    else -> format.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
 }
 
-private fun metaLine(anime: Anime): String = buildList {
-    anime.format?.let { add(if (it == "TV_SHORT") "TV" else it) }
-    anime.seasonYear?.let { add(it.toString()) }
-    anime.shownEpisodes?.let { add("$it ep") }
-    anime.averageScore?.takeIf { it > 0 }?.let { add("★ $it") }
-}.joinToString(" · ")
+/** average_score is 0–100; the Slate surfaces show it out of ten with one decimal. */
+internal fun animeScoreText(score: Int?): String? =
+    score?.takeIf { it > 0 }?.let { String.format(Locale.US, "★ %.1f", it / 10.0) }
 
-/** "2h ago" / "3d ago" for the Latest feed. */
-private fun relativeAired(airAt: String): String {
-    val aired =
-        runCatching { java.time.Instant.parse(airAt) }.getOrNull() ?: return "new"
-    val minutes = java.time.Duration.between(aired, java.time.Instant.now()).toMinutes()
-    return when {
-        minutes <= 0L -> "just now"
-        minutes < 60 -> "${minutes}m ago"
-        minutes < 60 * 24 -> "${minutes / 60}h ago"
-        else -> "${minutes / (60 * 24)}d ago"
-    }
-}
+internal fun animeEpisodesText(episodes: Int?): String? =
+    episodes?.takeIf { it > 0 }?.let { if (it == 1) "1 ep" else "$it eps" }
+
+/** `{year} · ★ {score}` for poster cards. */
+internal fun animePosterMeta(anime: Anime): String = listOfNotNull(
+    anime.seasonYear?.toString(),
+    animeScoreText(anime.averageScore)
+).joinToString(" · ")
+
+/** Search row meta; episode counts only appear on the dark theme. */
+internal fun animeSearchMeta(anime: Anime, includeCounts: Boolean): String = listOfNotNull(
+    animeFormatLabel(anime.format),
+    anime.seasonYear?.toString(),
+    if (includeCounts && anime.format?.uppercase() != "MOVIE") {
+        animeEpisodesText(anime.shownEpisodes)
+    } else {
+        null
+    },
+    animeScoreText(anime.averageScore)
+).joinToString(" · ")

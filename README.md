@@ -15,22 +15,44 @@
 > any time. Point it only at sources you are entitled to use.
 
 Mieru is a native Android client for anime, TV shows, and movies, built with Kotlin, Jetpack Compose,
-Material 3, and Media3/ExoPlayer.
+Material 3, and Media3/ExoPlayer. The UI follows the Slate design with Manrope typography and a
+System / Light / Dark theme setting in Settings → APPEARANCE (default System). Dark uses `#0C1218`
+background, `#131C24` surface, and `#8FB9B2` accent; light uses `#EEF3F5` background, `#F8FBFC`
+surface, and `#1E6E66` accent. The player is always dark.
 
 - **Three sections plus a library.** Anime reads Miruro-compatible sources; TV and Movies read the
   1waves catalogue; Library and Settings cover saved progress and configuration. Both catalogue
-  hosts are configurable in Settings.
-- **Browsing.** Anime supports trending, latest, popular, top rated, A-Z, search, and genre filters;
-  TV supports trending, search, seasons, and episodes; Movies browses its own catalogue. Episode
-  rows carry progress.
+  hosts are configurable in Settings. The top bar shows the section name (`Anime` / `TV` / `Movies`,
+  `Mieru` on Search) with Library (bookmark) and Settings (gear) icons; the bottom bar has three
+  tabs: Anime / TV / Movies.
+- **Browsing.** Anime, TV, and Movies have a search field opening the Search screen with an
+  icon-only `Genres` button (sliders icon) at its right end opening a bottom sheet (All, Action,
+  Adventure, Comedy, Drama, Fantasy, Mystery, Romance, Sci-Fi, Slice of Life, Sports; TV and Movies
+  omit `Slice of Life` and `Sports`, which have no TMDB match; multi-select, Clear / Show results).
+  Anime adds sort tabs Latest (default), Trending, Popular, Top rated, A–Z. Below a `Continue
+  watching` shelf, a vertical 3-column poster grid shows all loaded titles, with a header naming the
+  selected genres joined with `·` only when a genre filter is active; Anime loads more pages as the
+  grid scrolls. Search queries anime and TV/movie catalogs together with All / Anime / TV / Movies
+  filter chips and result rows; Back returns to where you came from.
 - **Progressive source resolution.** Playback starts on the first healthy stream while remaining
   providers and servers keep resolving, appending sources to the player live without reopening it.
-- **Fullscreen landscape player.** Play always opens a flat, immersive landscape player with dark
-  gradients and Mieru's `#7C5CFF` accent: title and episode context, fixed Info/Prev/Next slots,
-  compact 44dp `-10` and `+10` rings in 48dp touch targets around a bare 64dp play/pause control, a
-  seek bar with buffered range and skip markers, and a bottom row for Episodes, Speed, Sources (when
-  available), Subtitles, Audio, and Quality/Auto. Brightness and volume use left/right swipe
-  gestures with a HUD; Back or Info exits in one step.
+- **Fullscreen landscape player.** Play always opens a flat, immersive, always-dark landscape player
+  with `#8FB9B2` accent: a top row with Back, title + episode caption, and `Details`; a centre `-10`
+  ring, play/pause, and `+10` ring; a seek bar with elapsed/remaining time, buffered range, and skip
+  markers; and a bottom row with `Episodes`, `Speed <x>`, `Sources` (when available), `Subtitles`,
+  `Audio`, `Quality <auto/label>`, then `Prev` and `Next`. Bottom sheets cover Sources, Quality,
+  Subtitles (plus Subtitle style: Size, Colour, Background, Outline), Audio, Speed, and Episodes
+  (season chips + episode rows). Brightness and volume use left/right swipe gestures with a HUD;
+  Back or Details leaves the player in one step.
+- **Detail and Library.** Detail pages have a 200dp hero with Back, bookmark, and share; a title and
+  meta line; a primary action pill (`Continue EP n` when resuming, otherwise `Watch EP n`, or
+  `Play movie` for movies) with bookmark and share buttons; and `Episodes / About` tabs for anime
+  and TV with season chips, an episode count,
+  and a vertical episode list (16:9 thumbnail falling back to the show's cover art when the episode
+  has none, number badge, title, date/runtime/percent, progress bar, play marker on the current
+  episode). Movie detail shows the synopsis and a facts row (year, runtime, `Sub · Dub`). Library has
+  continue watching rows and a 3-column watchlist grid with a
+  bookmark toggle on each card that removes it.
 - **TV episodes and progress.** Progress is stored locally per show, season, and episode. Continue
   Watching follows the latest unfinished episode per show, and the in-player Episodes sheet jumps
   between seasons and episodes without leaving the player.
@@ -75,22 +97,24 @@ on the error overlay.
 
 ### Player and subtitles
 
-Playback always opens in immersive landscape with no portrait layout and no fullscreen toggle; Back
-or Info exits in one step. The flat chrome uses dark top and bottom gradients, a top-left Back
-button, title/episode context, fixed `Info | Prev | Next` slots, and compact 44dp `-10` and `+10`
-rings in 48dp touch targets around a bare 64dp play/pause control. A thin 1dp seek bar shows the
-buffered range, intro/outro skip markers, a scrub tooltip, and elapsed/remaining time.
+Playback always opens in immersive landscape with no portrait layout; Back or Details leaves the
+player in one step. The always-dark flat chrome uses top and bottom gradient scrims. The top row
+holds Back, title and episode caption, and `Details`; the centre has 44dp `-10` and `+10` rings in
+48dp touch targets around a bare 64dp play/pause control. A thin 1dp seek bar shows
+elapsed/remaining time, the buffered range, intro/outro skip markers, and a scrub tooltip. The
+bottom row holds `Episodes`, `Speed <x>`, `Sources` (when available), `Subtitles`, `Audio`, and
+`Quality <auto/label>`, followed by `Prev` and `Next`.
 
-The bottom action row opens dark sheets for Episodes, Speed, Sources (when available), Subtitles, Audio, and
-Quality/Auto. The Episodes sheet is available for TV and Anime: TV offers season chips with
-on-demand loading and retry, and newest-first rows with thumbnails, episode numbers, titles, dates,
-runtimes, progress bars, and a current marker; Anime lists the current show's episodes newest-first,
-hides placeholders, and dims unreleased rows with their air dates. Selecting an episode switches in
-place while preserving source preference and progress, and finished episodes restart at zero. The Up
-Next countdown is held while the picker is open and restarts on close without a selection; the sheet
-is hidden for movies.
+The bottom action row opens dark sheets for Episodes, Speed, Sources, Subtitles (with `Subtitle
+style`: Size, Colour, Background, Outline), Audio, and Quality. The Episodes sheet is available for
+TV and Anime: TV offers season chips with on-demand loading and retry, and newest-first rows with
+thumbnails, episode numbers, titles, dates, runtimes, progress bars, and a current marker; Anime
+lists the current show's episodes newest-first, hides placeholders, and dims unreleased rows with
+their air dates. Selecting an episode switches in place while preserving source preference and
+progress, and finished episodes restart at zero. The Up Next countdown is held while the picker is
+open and restarts on close without a selection; the sheet is hidden for movies.
 
-Audio honors the Sub/Dub preference in Settings. Subtitle tracks have size, color, background, and
+Audio honors the Sub/Dub preference in Settings. Subtitle tracks have size, colour, background, and
 outline styling. Controls include double-tap ±10 s seek, left/right swipe gestures for brightness
 and volume with an on-screen HUD (no left brightness rail), hold-to-boost, a skip intro/outro pill
 with optional auto-skip, TV Prev/Next navigation, an up-next countdown, and MediaSession controls.
@@ -100,7 +124,8 @@ Subtitles include embedded and side-loaded tracks plus OpenSubtitles through the
 Stremio addon (`opensubtitles-v3.strem.io`). Tracks are ranked per language, rejecting invalid,
 hearing-impaired, and split-release files; the preferred language comes from the device locale with
 English as fallback; labels use clean language names; cached playback refreshes subtitles in the
-background.
+background. The `Search OpenSubtitles` row in the Subtitles sheet is disabled with `Not available
+yet`.
 
 Playback pauses when the app goes to the background. There is no background playback, downloads, or
 offline mode.
@@ -113,9 +138,12 @@ Watching shows the latest unfinished episode per show, stays visible when one ep
 others remain, and promotes an episode as soon as it opens or auto-plays next. Prev and earlier
 seasons let you move backwards; TV detail shows episode progress bars, resumes saved positions, and
 the TV tab refreshes on return. Unknown-duration streams still save progress. All progress remains
-device-local. Settings edit Miruro-compatible source URLs (default `https://www.miruro.cx`), the
-1waves site URL (default `https://www.1waves.gd`), Sub/Dub preference, auto-skip, and updates. The
-source list can be tested, added to, removed, and reset from Settings.
+device-local. Settings has six sections: `SOURCES` (radio-select the active source, `Active` pill,
+delete non-active sources, `Test` / `Reset`; default `https://www.miruro.cx`), `ADD A SOURCE`
+(`Name (optional)`, `Base URL`, `Add`), `1WAVES · TV & MOVIES` (site URL, default
+`https://www.1waves.gd`, `Save` / `Reset`), `PLAYBACK` (`Sub` / `Dub` segmented control,
+`Auto-skip intro & outro` switch), `APPEARANCE` (`System` / `Light` / `Dark`), and `UPDATES`
+(`Installed <version>`, `Check`, and `Download & install` when an update is available).
 
 Updates check GitHub's latest release, download `app-release.apk`, and install it through the
 Android package installer. New versions use the same release signer and keep local data.

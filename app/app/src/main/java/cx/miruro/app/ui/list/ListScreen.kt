@@ -1,48 +1,21 @@
 package cx.miruro.app.ui.list
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -54,27 +27,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil3.compose.AsyncImage
-import cx.miruro.app.data.AiringEntry
 import cx.miruro.app.data.Anime
 import cx.miruro.app.data.ContinueItem
 import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.UpdateChecker
-import cx.miruro.app.ui.components.ContinueWatchingRow
-import cx.miruro.app.ui.components.MiruroIcons
+import cx.miruro.app.ui.SlateTheme
+import cx.miruro.app.ui.components.SlateIcons
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ListScreen(
     api: MiruroApi,
@@ -83,6 +48,7 @@ fun ListScreen(
     onResume: (ContinueItem) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSearch: () -> Unit,
     updates: UpdateChecker
 ) {
     val vm: ListViewModel = viewModel { ListViewModel(api, progress) }
@@ -98,274 +64,164 @@ fun ListScreen(
 
     val shouldLoadMore by remember {
         derivedStateOf {
+            val info = gridState.layoutInfo
             val last =
-                gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                info.visibleItemsInfo.lastOrNull()?.index
                     ?: return@derivedStateOf false
-            last >= state.items.size - 4
+            val total = info.totalItemsCount
+            total > 0 && last >= total - 4
         }
     }
-    // Saved, so returning from a title does not look like a key change and jump the grid to top.
-    var feedKeys by rememberSaveable {
-        mutableStateOf(listOf(state.sort, state.genre, state.query))
+    LaunchedEffect(shouldLoadMore, state.error, state.loadingMore, state.loading) {
+        // Re-keyed on the error so a failed page retries instead of waiting for the next scroll.
+        if (shouldLoadMore && state.hasMore && !state.loadingMore && !state.loading) {
+            vm.loadMore()
+        }
     }
-    LaunchedEffect(state.sort, state.genre, state.query) {
-        val keys = listOf(state.sort, state.genre, state.query)
-        if (keys != feedKeys) {
-            feedKeys = keys
+
+    // Saved, so returning from a title does not look like a key change and jump the grid to top.
+    val feedKey = "${state.sort}|${state.genres.sorted().joinToString(",")}"
+    var feedKeys by rememberSaveable { mutableStateOf(feedKey) }
+    LaunchedEffect(feedKey) {
+        if (feedKey != feedKeys) {
+            feedKeys = feedKey
             gridState.scrollToItem(0)
         }
     }
 
-    LaunchedEffect(shouldLoadMore, state.error) {
-        // Re-keyed on the error so a failed page retries instead of waiting for the next scroll.
-        if (shouldLoadMore) vm.loadMore()
-    }
+    var genresOpen by rememberSaveable { mutableStateOf(false) }
+    val colors = SlateTheme.colors
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "MIERU",
-                            fontWeight = FontWeight.Black,
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        Text(
-                            ".app",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Black
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onOpenLibrary) {
-                        Icon(MiruroIcons.Bookmark, contentDescription = "Library")
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                )
-            )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .background(MaterialTheme.colorScheme.background)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.bg)
+            .statusBarsPadding()
+    ) {
+        BrowseAppBar(
+            title = "Anime",
+            onOpenLibrary = onOpenLibrary,
+            onOpenSettings = onOpenSettings
+        )
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = Modifier.fillMaxSize(),
+            state = gridState,
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 10.dp,
+                bottom = 24.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = vm::onQueryChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
-                placeholder = { Text("Search anime") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (state.query.isNotEmpty()) {
-                        IconButton(onClick = { vm.onQueryChange("") }) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(28.dp)
-            )
-
-            TabRow(
-                selectedTabIndex = SORTS.indexOfFirst { it.first == state.sort }.coerceAtLeast(0),
-                containerColor = MaterialTheme.colorScheme.background
-            ) {
-                SORTS.forEach { (value, label) ->
-                    Tab(
-                        selected = state.sort == value,
-                        onClick = { vm.onSortChange(value) },
-                        text = { Text(label, style = MaterialTheme.typography.labelLarge) }
-                    )
-                }
-            }
-
-            availableUpdate?.let { update ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onOpenSettings)
-                        .background(MaterialTheme.colorScheme.primaryContainer)
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Version ${update.version} is available",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        "Install",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
-            }
-
-            if (state.loading && state.items.isNotEmpty()) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+            item(key = "search", span = { GridItemSpan(maxLineSpan) }) {
+                BrowseSearchRow(
+                    placeholder = "Search anime",
+                    onSearchClick = onOpenSearch,
+                    onGenresClick = { genresOpen = true }
                 )
             }
-
+            item(key = "sort-tabs", span = { GridItemSpan(maxLineSpan) }) {
+                BrowseSortTabs(selected = state.sort, onSelect = vm::onSortChange)
+            }
+            availableUpdate?.let { update ->
+                item(key = "update-banner", span = { GridItemSpan(maxLineSpan) }) {
+                    UpdateBanner(version = update.version, onClick = onOpenSettings)
+                }
+            }
+            state.error?.takeIf { state.items.isNotEmpty() }?.let { message ->
+                item(key = "inline-error", span = { GridItemSpan(maxLineSpan) }) {
+                    InlineRetryRow(message = message, onRetry = vm::retry)
+                }
+            }
+            if (state.loading && state.items.isNotEmpty()) {
+                item(key = "loading-bar", span = { GridItemSpan(maxLineSpan) }) {
+                    BrowseLoadingBar()
+                }
+            }
             when {
-                state.loading && state.items.isEmpty() -> Centered {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
-
-                state.error != null && state.items.isEmpty() -> Centered {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            "Could not load",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            state.error ?: "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 32.dp)
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        TextButton(onClick = vm::retry) { Text("Retry") }
+                state.loading && state.items.isEmpty() ->
+                    item(key = "state-loading", span = { GridItemSpan(maxLineSpan) }) {
+                        CenteredBlock { SlateLoading() }
                     }
-                }
 
-                else -> LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 8.dp,
-                        bottom = 32.dp
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(if (state.loading) 0.45f else 1f)
-                ) {
-                    // The Latest feed is what aired this week; genre filters only make sense
-                    // for the catalogue tabs.
-                    if (state.sort != SORT_LATEST) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            GenreRow(selected = state.genre, onSelect = vm::onGenreChange)
+                state.error != null && state.items.isEmpty() ->
+                    item(key = "state-error", span = { GridItemSpan(maxLineSpan) }) {
+                        CenteredBlock {
+                            SlateErrorState(message = state.error.orEmpty(), onRetry = vm::retry)
                         }
                     }
 
-                    state.error?.takeIf { state.items.isNotEmpty() }?.let { message ->
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable(onClick = vm::retry)
-                                    .padding(vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    message,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text("Retry", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
-
+                else -> {
+                    val contentAlpha =
+                        if (state.loading && state.items.isNotEmpty()) 0.45f else 1f
                     if (state.continueItems.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            ContinueWatchingRow(state.continueItems, onResume)
-                        }
-                    }
-
-                    items(state.items, key = { it.id }) { anime ->
-                        AnimeCard(
-                            anime = anime,
-                            airing = state.airings[anime.id],
-                            onClick = { onOpenAnime(anime) }
-                        )
-                    }
-
-                    if (state.items.isEmpty() && !state.loading && state.continueItems.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "Nothing found",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+                            Box(Modifier.alpha(contentAlpha)) {
+                                ContinueSection(items = state.continueItems, onResume = onResume)
                             }
                         }
                     }
-
-                    if (state.loadingMore) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    if (state.items.isNotEmpty()) {
+                        val genreTitle = genreFilterTitle(state.genres)
+                        if (genreTitle != null) {
+                            item(key = "section-header", span = { GridItemSpan(maxLineSpan) }) {
+                                Box(Modifier.alpha(contentAlpha)) {
+                                    BrowseSectionHeader(
+                                        icon = SlateIcons.SlidersHorizontal,
+                                        title = genreTitle
+                                    )
+                                }
                             }
+                        }
+                        items(state.items, key = { it.id }) { anime ->
+                            BrowsePosterCard(
+                                title = anime.title.best(),
+                                posterUrl = anime.coverUrl,
+                                meta = animePosterMeta(anime).ifEmpty { null },
+                                onClick = { onOpenAnime(anime) },
+                                modifier = Modifier.alpha(contentAlpha)
+                            )
+                        }
+                        if (state.loadingMore) {
+                            item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        color = colors.accent,
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (state.items.isEmpty() && !state.loading &&
+                        state.continueItems.isEmpty()
+                    ) {
+                        item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                            CenteredBlock { EmptyState("Nothing found") }
                         }
                     }
                 }
             }
         }
     }
-}
 
-@Composable
-private fun GenreRow(selected: String?, onSelect: (String?) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            FilterChip(
-                selected = selected == null,
-                onClick = { onSelect(null) },
-                label = { Text("All") }
-            )
-        }
-        items(GENRES.size) { index ->
-            val genre = GENRES[index]
-            FilterChip(
-                selected = selected == genre,
-                onClick = { onSelect(if (selected == genre) null else genre) },
-                label = { Text(genre) }
-            )
-        }
+    if (genresOpen) {
+        GenresSheet(
+            selected = state.genres,
+            onDismiss = { genresOpen = false },
+            onApply = { selected ->
+                genresOpen = false
+                vm.onGenresChange(selected)
+            }
+        )
     }
-}
-
-@Composable
-private fun Centered(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
 }

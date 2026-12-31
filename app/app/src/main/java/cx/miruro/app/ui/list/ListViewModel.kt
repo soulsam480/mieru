@@ -10,7 +10,6 @@ import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.ProgressStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,25 +19,24 @@ import kotlinx.coroutines.launch
 /** "latest" is a distinct feed (recently aired episodes); the rest are catalogue sorts. */
 const val SORT_LATEST = "latest"
 
+/**
+ * The catalogue API accepts neither "-trending" nor "latest" as a sort, so Latest (the landing
+ * tab) and Trending both share the recently-aired feed.
+ */
+const val SORT_TRENDING = "trending"
+
 val SORTS =
     listOf(
         SORT_LATEST to "Latest",
+        SORT_TRENDING to "Trending",
         "-popularity" to "Popular",
         "-score" to "Top rated",
         "title" to "A–Z"
     )
 
-val GENRES =
-    listOf(
-        "Action", "Adventure", "Comedy", "Drama", "Ecchi", "Fantasy", "Horror",
-        "Mahou Shoujo", "Mecha", "Music", "Mystery", "Psychological", "Romance",
-        "Sci-Fi", "Slice of Life", "Sports", "Supernatural", "Thriller"
-    )
-
 data class ListUiState(
     val items: List<Anime> = emptyList(),
-    val query: String = "",
-    val genre: String? = null,
+    val genres: Set<String> = emptySet(),
     val sort: String = SORT_LATEST,
     val loading: Boolean = true,
     val loadingMore: Boolean = false,
@@ -61,7 +59,6 @@ class ListViewModel(private val api: MiruroApi, private val progress: ProgressSt
     private var latestIndex = 0
     private var latestAirings: Map<String, AiringEntry> = emptyMap()
     private var endpointRevision = api.revision()
-    private var searchJob: Job? = null
     private var loadJob: Job? = null
 
     init {
@@ -82,41 +79,20 @@ class ListViewModel(private val api: MiruroApi, private val progress: ProgressSt
         }
     }
 
-    /**
-     * Typing is debounced, and any request already in flight is cancelled: otherwise a slow
-     * response for "da" can land after "dandadan" and repaint the grid with the wrong results.
-     */
-    fun onQueryChange(value: String) {
-        if (value == _state.value.query) return
-        _state.update { it.copy(query = value) }
-
-        searchJob?.cancel()
-        loadJob?.cancel()
-
-        searchJob =
-            viewModelScope.launch {
-                delay(SEARCH_DEBOUNCE_MILLIS)
-                load(reset = true)
-            }
-    }
-
-    fun onGenreChange(genre: String?) {
-        if (_state.value.genre == genre) return
-        // A queued search would cancel the load this is about to start.
-        searchJob?.cancel()
-        _state.update { it.copy(genre = genre) }
+    fun onGenresChange(genres: Set<String>) {
+        if (_state.value.genres == genres) return
+        _state.update { it.copy(genres = genres) }
         load(reset = true)
     }
 
     fun onSortChange(sort: String) {
         if (_state.value.sort == sort) return
-        searchJob?.cancel()
         _state.update {
             it.copy(
                 sort = sort,
-                // Latest is the unfiltered feed, and its chips are hidden, so a genre picked on
-                // another tab would otherwise keep filtering an invisible filter.
-                genre = if (sort == SORT_LATEST) null else it.genre
+                // Trending/Latest are the unfiltered airing feed, so a genre picked on another
+                // tab would otherwise keep filtering an invisible filter.
+                genres = if (usesLatestFeedSort(sort)) emptySet() else it.genres
             )
         }
         load(reset = true)
@@ -175,20 +151,23 @@ class ListViewModel(private val api: MiruroApi, private val progress: ProgressSt
             Feed(
                 api.catalog(
                     limit = PAGE_SIZE,
-                    sort = if (snapshot.sort == SORT_LATEST) FALLBACK_SORT else snapshot.sort,
-                    q = snapshot.query.takeIf { it.isNotBlank() },
-                    genres = listOfNotNull(snapshot.genre),
+                    sort =
+                        if (usesLatestFeedSort(snapshot.sort)) FALLBACK_SORT else snapshot.sort,
+                    genres = snapshot.genres.toList(),
                     cursor = if (reset) null else cursor
                 )
             )
         }
 
+    private fun usesLatestFeedSort(sort: String): Boolean =
+        sort == SORT_TRENDING || sort == SORT_LATEST
+
     /**
-     * "Latest" is only the default browsing feed. Searching or filtering a genre has to hit the
-     * whole catalogue — otherwise searching for a finished show inside "Latest" returns nothing.
+     * Trending/Latest is only the default unfiltered feed. A genre filter has to hit the whole
+     * catalogue — otherwise filtering inside the week's airings returns almost nothing.
      */
     private fun usesLatestFeed(snapshot: ListUiState): Boolean =
-        snapshot.sort == SORT_LATEST && snapshot.genre == null && snapshot.query.isBlank()
+        usesLatestFeedSort(snapshot.sort) && snapshot.genres.isEmpty()
 
     /**
      * What aired recently, not a catalogue sort. The schedule gives every airing of the week in
@@ -228,6 +207,5 @@ class ListViewModel(private val api: MiruroApi, private val progress: ProgressSt
         const val MAX_LATEST_ENTRIES = 120
         const val LOCAL_CURSOR = "local"
         const val FALLBACK_SORT = "-popularity"
-        const val SEARCH_DEBOUNCE_MILLIS = 400L
     }
 }

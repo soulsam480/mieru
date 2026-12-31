@@ -4,16 +4,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,8 +27,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -40,14 +37,22 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cx.miruro.app.data.SkipTime
+import cx.miruro.app.ui.PlayerColors
 import kotlin.math.roundToInt
 
+private val SeekTrackCenterY = 36.dp
+private val SeekTrackHeight = 2.dp
+private val SeekKnobSize = 10.dp
+private val SeekMarkerWidth = 2.dp
+private val SeekMarkerHeight = 8.dp
+private val SeekTextBottomPadding = 5.dp
+
 /**
- * Hairline seek bar drawn on a Canvas: buffered range, skip window ticks, accent progress,
- * scrub thumb and timestamp tooltip, with a 48dp touch strip and accessible state.
+ * Hairline seek row: elapsed and remaining labels beside a 2dp track with buffered range, skip
+ * window ticks, accent progress and a 10dp knob, inside a 48dp touch strip with scrub tooltip and
+ * accessible state.
  */
 @Composable
 internal fun PlayerSeekBar(
@@ -80,12 +85,24 @@ internal fun PlayerSeekBar(
         if (isScrubbing) seekPositionMs(scrubFraction, durationMs) else positionMs
     val bufferedFraction = seekBufferedFraction(controller.bufferedPositionMs, durationMs)
     val markers = skipMarkerRanges(skipTimes, durationMs)
-    val insetPx = with(LocalDensity.current) { 8.dp.toPx() }
+    val density = LocalDensity.current
+    val insetPx = with(density) { 8.dp.toPx() }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Row(
+        modifier = modifier.fillMaxWidth().height(PlayerDimens.SeekTouchHeight),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        Text(
+            formatPlaybackTime(displayedPositionMs),
+            color = PlayerColors.White70,
+            style = PlayerType.SeekLabel,
+            maxLines = 1,
+            modifier = Modifier.padding(bottom = SeekTextBottomPadding)
+        )
+        Spacer(Modifier.width(12.dp))
         BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .height(PlayerDimens.SeekTouchHeight)
                 .semantics(mergeDescendants = true) {
                     contentDescription = "Seek"
@@ -106,10 +123,20 @@ internal fun PlayerSeekBar(
                 }
         ) {
             val widthPx = constraints.maxWidth.toFloat()
-            val heightPx = with(LocalDensity.current) { PlayerDimens.SeekTouchHeight.toPx() }
-            val trackY = heightPx * 0.68f
-            val trackHeightPx = with(LocalDensity.current) { 1.dp.toPx() }
             val thumbX = seekThumbX(activeFraction, widthPx, insetPx)
+            val trackYPx = with(density) { SeekTrackCenterY.toPx() }
+            val trackHeightPx = with(density) { SeekTrackHeight.toPx() }
+            val knobSizePx = with(density) { SeekKnobSize.toPx() }
+            val markerWidthPx = with(density) { SeekMarkerWidth.toPx() }
+            val markerHeightPx = with(density) { SeekMarkerHeight.toPx() }
+            val markerRadiusPx = with(density) { 1.dp.toPx() }
+            val tickFractions =
+                buildList {
+                    markers.forEach { marker ->
+                        if (marker.startFraction > 0f) add(marker.startFraction)
+                        if (marker.endFraction < 1f) add(marker.endFraction)
+                    }
+                }
 
             Canvas(
                 modifier = Modifier
@@ -169,7 +196,7 @@ internal fun PlayerSeekBar(
                 val start = insetPx
                 val trackWidth = (size.width - insetPx * 2f).coerceAtLeast(1f)
                 val radius = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
-                val top = trackY - trackHeightPx / 2f
+                val top = trackYPx - trackHeightPx / 2f
                 drawRoundRect(
                     color = PlayerTokens.SeekTrack,
                     topLeft = Offset(start, top),
@@ -184,18 +211,6 @@ internal fun PlayerSeekBar(
                         cornerRadius = radius
                     )
                 }
-                markers.forEach { marker ->
-                    val markerStart = start + trackWidth * marker.startFraction
-                    val markerEnd = start + trackWidth * marker.endFraction
-                    val markerY = top + trackHeightPx + 4.dp.toPx()
-                    drawLine(
-                        color = PlayerTokens.SkipAccent.copy(alpha = 0.85f),
-                        start = Offset(markerStart, markerY),
-                        end = Offset(markerEnd, markerY),
-                        strokeWidth = 1.5.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
                 if (activeFraction > 0f) {
                     drawRoundRect(
                         color = PlayerTokens.Accent,
@@ -204,11 +219,27 @@ internal fun PlayerSeekBar(
                         cornerRadius = radius
                     )
                 }
-                val thumbRadius = if (isScrubbing) 8.dp.toPx() else 7.dp.toPx()
-                drawCircle(
-                    color = PlayerTokens.Accent,
-                    radius = thumbRadius,
-                    center = Offset(start + trackWidth * activeFraction, trackY)
+                tickFractions.forEach { fraction ->
+                    val x = start + trackWidth * fraction
+                    drawRoundRect(
+                        color = PlayerTokens.SeekMarker,
+                        topLeft =
+                            Offset(
+                                x - markerWidthPx / 2f,
+                                trackYPx - markerHeightPx / 2f
+                            ),
+                        size = Size(markerWidthPx, markerHeightPx),
+                        cornerRadius = CornerRadius(markerRadiusPx, markerRadiusPx)
+                    )
+                }
+                drawOval(
+                    color = PlayerTokens.SeekKnob,
+                    topLeft =
+                        Offset(
+                            thumbX - knobSizePx / 2f,
+                            trackYPx - knobSizePx / 2f
+                        ),
+                    size = Size(knobSizePx, knobSizePx)
                 )
             }
 
@@ -236,31 +267,19 @@ internal fun PlayerSeekBar(
                 ) {
                     Text(
                         tooltipText,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold
+                        color = PlayerColors.White,
+                        style = PlayerType.SeekLabel
                     )
                 }
             }
         }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                formatPlaybackTime(displayedPositionMs),
-                color = Color.White.copy(alpha = 0.9f),
-                style = MaterialTheme.typography.labelSmall
-            )
-            Text(
-                formatRemainingTime(displayedPositionMs, durationMs),
-                color = Color.White.copy(alpha = 0.9f),
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            formatRemainingTime(displayedPositionMs, durationMs),
+            color = PlayerColors.White70,
+            style = PlayerType.SeekLabel,
+            maxLines = 1,
+            modifier = Modifier.padding(bottom = SeekTextBottomPadding)
+        )
     }
 }

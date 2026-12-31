@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -29,10 +28,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import cx.miruro.app.ui.PlayerColors
+import cx.miruro.app.ui.SlateTypography
 import kotlin.math.roundToInt
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -265,15 +264,14 @@ internal fun GestureHudOverlay(hud: GestureHud?) {
                     GestureKind.Brightness -> "Brightness"
                     GestureKind.Volume -> "Volume"
                 },
-                color = Color.White,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold
+                color = PlayerColors.White,
+                style = SlateTypography.VerticalEpisodeMeta
             )
             LinearProgressIndicator(
                 progress = { hud.fraction.coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth(),
                 color = PlayerTokens.Accent,
-                trackColor = Color.White.copy(alpha = 0.25f)
+                trackColor = PlayerColors.White20
             )
         }
     }
@@ -286,9 +284,8 @@ internal fun SeekFeedbackOverlay(feedback: SeekFeedback?, alignment: Alignment) 
     Box(Modifier.fillMaxSize(), contentAlignment = alignment) {
         Text(
             (if (feedback.seconds < 0) "−" else "+") + "${kotlin.math.abs(feedback.seconds)}s",
-            color = Color.White,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
+            color = PlayerColors.White,
+            style = PlayerType.SeekFeedback,
             modifier = Modifier
                 .clip(PlayerTokens.ChipShape)
                 .background(PlayerTokens.ScrimChip)
@@ -311,9 +308,8 @@ internal fun SpeedBoostOverlay(boosted: Boolean) {
     ) {
         Text(
             "2× speed",
-            color = Color.White,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
+            color = PlayerColors.White,
+            style = SlateTypography.VerticalEpisodeMeta,
             modifier = Modifier
                 .clip(PlayerTokens.ChipShape)
                 .background(PlayerTokens.ScrimChip)

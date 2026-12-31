@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -17,10 +16,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import cx.miruro.app.data.SkipTime
 import cx.miruro.app.data.windowAt
+import cx.miruro.app.ui.SlateTypography
 
 /**
  * The "Skip Intro" / "Skip Outro" pill. It is drawn outside the auto-hiding chrome so it stays
@@ -55,8 +54,7 @@ internal fun SkipPill(
         Text(
             window.label,
             color = PlayerTokens.SkipAccent,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold
+            style = SlateTypography.VerticalEpisodeMeta
         )
         Icon(
             PlayerIcons.ChevronRight,

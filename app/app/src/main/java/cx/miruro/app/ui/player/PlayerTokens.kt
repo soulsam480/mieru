@@ -4,39 +4,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import cx.miruro.app.ui.Accent as ThemeAccent
+import cx.miruro.app.ui.PlayerColors
+import cx.miruro.app.ui.SlateDarkColors
 
 /** Dark cinema tokens shared by the flat player chrome, overlays and sheets. */
 internal object PlayerTokens {
-    val Accent = ThemeAccent
+    val Accent = PlayerColors.Accent
     val SkipAccent = Color(0xFFE68C5D)
     val Danger = Color(0xFFFF6B6B)
-    val PanelSurface = Color(0xFF0E0E11).copy(alpha = 0.86f)
+    val PanelSurface = SlateDarkColors.surface.copy(alpha = 0.92f)
     val ScrimChip = Color.Black.copy(alpha = 0.62f)
-    val IconPrimary = Color.White
-    val IconSecondary = Color.White.copy(alpha = 0.72f)
-    val Disabled = Color.White.copy(alpha = 0.38f)
-    val SeekTrack = Color(0xFFC4C4C4).copy(alpha = 0.72f)
-    val SeekBuffered = Color.White.copy(alpha = 0.56f)
-    val SheetSurface = Color(0xFF16161B)
-    val SheetSelected = Accent.copy(alpha = 0.16f)
+    val IconPrimary = PlayerColors.White
+    val IconSecondary = PlayerColors.White70
+    val Disabled = PlayerColors.White40
+    val SeekTrack = PlayerColors.White18
+    val SeekBuffered = PlayerColors.White32
+    val SeekMarker = PlayerColors.White40
+    val SeekKnob = PlayerColors.White
     val PillShape = RoundedCornerShape(50)
     val PanelShape = RoundedCornerShape(12.dp)
     val ChipShape = RoundedCornerShape(8.dp)
-    val ScrimTop = Brush.verticalGradient(
-        listOf(
-            Color.Black.copy(alpha = 0.72f),
-            Color.Black.copy(alpha = 0.24f),
-            Color.Transparent
-        )
-    )
-    val ScrimBottom = Brush.verticalGradient(
-        listOf(
-            Color.Transparent,
-            Color.Black.copy(alpha = 0.32f),
-            Color.Black.copy(alpha = 0.82f)
-        )
-    )
+    val ScrimTop = PlayerColors.ScrimTop
+    val ScrimBottom = PlayerColors.ScrimBottom
     val VideoGradient = Brush.horizontalGradient(
         listOf(
             Color.Black.copy(alpha = 0.72f),
@@ -51,7 +40,6 @@ internal object PlayerDimens {
     val TopScrimLandscape = 96.dp
     val BottomScrimLandscape = 120.dp
     val TouchTarget = 44.dp
-    val ActionRowHeight = 48.dp
     val SeekTouchHeight = 48.dp
     val SeekSkipRing = 44.dp
     val SeekSkipTouchTarget = 48.dp

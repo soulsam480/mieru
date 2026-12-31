@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
@@ -21,6 +22,16 @@ internal fun Context.findActivity(): Activity? {
     return null
 }
 
+/** Hides the system bars with transient swipe bars and dark icons; safe to call repeatedly. */
+internal fun applyImmersiveFullscreen(activity: Activity, view: View) {
+    val controller = WindowCompat.getInsetsController(activity.window, view)
+    controller.isAppearanceLightStatusBars = false
+    controller.isAppearanceLightNavigationBars = false
+    controller.systemBarsBehavior =
+        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    controller.hide(WindowInsetsCompat.Type.systemBars())
+}
+
 /**
  * Immersive playback: hide the system bars and rotate to landscape while this stays composed.
  * Restores the orientation that was requested before playback and the system bars on dispose.
@@ -34,15 +45,17 @@ internal fun FullscreenEffect() {
         val previousOrientation = activity.requestedOrientation
         val window = activity.window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        val previousLightStatusBars = controller.isAppearanceLightStatusBars
+        val previousLightNavigationBars = controller.isAppearanceLightNavigationBars
+        applyImmersiveFullscreen(activity, view)
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
         onDispose {
             if (!activity.isDestroyed) {
-                WindowCompat.getInsetsController(window, view)
-                    .show(WindowInsetsCompat.Type.systemBars())
+                val restored = WindowCompat.getInsetsController(window, view)
+                restored.show(WindowInsetsCompat.Type.systemBars())
+                restored.isAppearanceLightStatusBars = previousLightStatusBars
+                restored.isAppearanceLightNavigationBars = previousLightNavigationBars
                 activity.requestedOrientation = previousOrientation
             }
         }
