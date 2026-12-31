@@ -103,6 +103,9 @@ internal class PlayerChromeState(
     var selectedText by mutableStateOf<Pair<String, Int>?>(null)
     var selectedAudio by mutableStateOf<Pair<String, Int>?>(null)
     var qualityChoice by mutableStateOf<QualityChoice>(QualityChoice.Auto)
+
+    /** Video fills the screen by cropping edge overflow; false keeps the fit letterbox. */
+    var fillScreen by mutableStateOf(false)
 }
 
 private val EPISODE_TITLE_SUFFIX = Regex("""\s*·\s*EP\s*\d+\s*$""", RegexOption.IGNORE_CASE)
@@ -316,6 +319,25 @@ internal fun PlayerBottomBar(
                                 onClick = { onNextEpisode?.invoke() }
                             )
                         }
+                        PlayerFlatIconButton(
+                            icon =
+                                if (chrome.fillScreen) {
+                                    SlateIcons.Minimize2
+                                } else {
+                                    SlateIcons.Maximize2
+                                },
+                            contentDescription =
+                                if (chrome.fillScreen) "Fit screen" else "Fill screen",
+                            onClick = { chrome.fillScreen = !chrome.fillScreen },
+                            iconSize = 16.dp,
+                            tint =
+                                if (chrome.fillScreen) {
+                                    PlayerColors.Accent
+                                } else {
+                                    PlayerColors.White70
+                                },
+                            alignTop = true
+                        )
                     }
                 }
             }

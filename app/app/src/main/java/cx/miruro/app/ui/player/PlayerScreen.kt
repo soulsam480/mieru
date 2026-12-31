@@ -466,6 +466,7 @@ fun PlayerScreen(
                 .background(Color.Black)
                 .playerGestures(
                     gestures = gestures,
+                    fillScreen = chrome.fillScreen,
                     onTap = { chrome.visible = !chrome.visible },
                     onDoubleTap = { zone ->
                         when (zone) {
@@ -483,10 +484,17 @@ fun PlayerScreen(
                         }
                     },
                     onHoldStart = controller::beginSpeedBoost,
-                    onHoldEnd = controller::endSpeedBoost
+                    onHoldEnd = controller::endSpeedBoost,
+                    onPinchFill = { chrome.fillScreen = it }
                 )
         ) {
-            PlayerSurface(controller, subtitleStyle, chrome.visible, Modifier.fillMaxSize())
+            PlayerSurface(
+                controller,
+                subtitleStyle,
+                chrome.visible,
+                chrome.fillScreen,
+                Modifier.fillMaxSize()
+            )
 
             AnimatedVisibility(
                 visible = showChrome,

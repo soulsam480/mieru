@@ -40,9 +40,9 @@ surface, and `#1E6E66` accent. The player is always dark.
   with `#8FB9B2` accent: a top row with Back, title + episode caption, and `Details`; a centre `-10`
   ring, play/pause, and `+10` ring; a seek bar with elapsed/remaining time, buffered range, and skip
   markers; and a bottom row with `Episodes`, `Speed <x>`, `Sources` (when available), `Subtitles`,
-  `Audio`, `Quality <auto/label>`, then `Prev` and `Next`. Bottom sheets cover Sources, Quality,
-  Subtitles (plus Subtitle style: Size, Colour, Background, Outline), Audio, Speed, and Episodes
-  (season chips + episode rows). Brightness and volume use left/right swipe gestures with a HUD;
+  `Audio`, `Quality <auto/label>`, then `Prev`, `Next`, and an icon-only fill-screen toggle. Bottom
+  sheets cover Sources, Quality, Subtitles (plus Subtitle style: Size, Colour, Background, Outline),
+  Audio, Speed, and Episodes (season chips + episode rows). Brightness and volume use left/right swipe gestures with a HUD;
   Back or Details leaves the player in one step.
 - **Detail and Library.** Detail pages have a 200dp hero with Back, bookmark, and share; a title and
   meta line; a primary action pill (`Continue EP n` when resuming, otherwise `Watch EP n`, or
@@ -103,7 +103,8 @@ holds Back, title and episode caption, and `Details`; the centre has 44dp `-10` 
 48dp touch targets around a bare 64dp play/pause control. A thin 1dp seek bar shows
 elapsed/remaining time, the buffered range, intro/outro skip markers, and a scrub tooltip. The
 bottom row holds `Episodes`, `Speed <x>`, `Sources` (when available), `Subtitles`, `Audio`, and
-`Quality <auto/label>`, followed by `Prev` and `Next`.
+`Quality <auto/label>`, followed by `Prev`, `Next`, and an icon-only fill-screen button right of
+`Next` that toggles between fit (letterboxed) and zoom-to-fill cropping.
 
 The bottom action row opens dark sheets for Episodes, Speed, Sources, Subtitles (with `Subtitle
 style`: Size, Colour, Background, Outline), Audio, and Quality. The Episodes sheet is available for
@@ -118,7 +119,8 @@ Audio honors the Sub/Dub preference in Settings. Subtitle tracks have size, colo
 outline styling. Controls include double-tap ±10 s seek, left/right swipe gestures for brightness
 and volume with an on-screen HUD (no left brightness rail), hold-to-boost, a skip intro/outro pill
 with optional auto-skip, TV Prev/Next navigation, an up-next countdown, and MediaSession controls.
-Flat overlays cover Up Next, skip/notice states, loading, and errors.
+Pinch out on the video zooms to fill the screen; pinch in returns to normal fit. Flat overlays cover
+Up Next, skip/notice states, loading, and errors.
 
 Subtitles include embedded and side-loaded tracks plus OpenSubtitles through the keyless public
 Stremio addon (`opensubtitles-v3.strem.io`). Tracks are ranked per language, rejecting invalid,

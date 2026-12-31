@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
@@ -18,18 +19,35 @@ internal fun PlayerSurface(
     controller: PlayerController,
     style: SubtitleStyle,
     controlsVisible: Boolean,
+    fillScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val targetResizeMode =
+        if (fillScreen) {
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        } else {
+            AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
     BoxWithConstraints(modifier) {
         val containerWidth = constraints.maxWidth.toFloat()
         val containerHeight = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val ratio = controller.videoAspectRatio.takeIf { it > 0.1f } ?: DEFAULT_ASPECT_RATIO
 
-        // Cues are anchored to the view, not the picture, so lift them clear of the letterbox bar
-        // and of the control bar when it is showing.
-        val renderedHeight = minOf(containerHeight, containerWidth / ratio)
+        // Cues are anchored to the SubtitleView inside Media3's AspectRatioFrameLayout, so lift
+        // them clear of any letterbox bar and of the control bar. In zoom mode a narrow video
+        // makes the frame taller than the screen, so use the zoomed height for the fraction.
         val letterboxFraction =
-            ((containerHeight - renderedHeight) / 2f / containerHeight).coerceIn(0f, 0.45f)
+            if (fillScreen) {
+                val zoomedHeight = containerWidth / ratio
+                if (zoomedHeight > containerHeight) {
+                    ((zoomedHeight - containerHeight) / 2f / zoomedHeight).coerceAtMost(0.45f)
+                } else {
+                    0f
+                }
+            } else {
+                val renderedHeight = minOf(containerHeight, containerWidth / ratio)
+                ((containerHeight - renderedHeight) / 2f / containerHeight).coerceIn(0f, 0.45f)
+            }
 
         AndroidView(
             modifier = Modifier.fillMaxSize(),
@@ -39,11 +57,13 @@ internal fun PlayerSurface(
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     setBackgroundColor(AndroidColor.BLACK)
+                    this.resizeMode = targetResizeMode
                     subtitleView?.applySubtitleStyle(style, letterboxFraction, controlsVisible)
                 }
             },
             update = { playerView ->
                 playerView.player = controller.player
+                playerView.resizeMode = targetResizeMode
                 playerView.subtitleView?.applySubtitleStyle(
                     style,
                     letterboxFraction,
