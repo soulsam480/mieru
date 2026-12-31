@@ -10,6 +10,7 @@ import cx.miruro.app.data.SourceStore
 import cx.miruro.app.data.StyleStore
 import cx.miruro.app.data.ThemeModeStore
 import cx.miruro.app.data.UpdateChecker
+import cx.miruro.app.data.UpdateDismissStore
 import cx.miruro.app.data.WatchlistStore
 import cx.miruro.app.data.embed.MirrorRankStore
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
@@ -22,6 +23,8 @@ class MiruroApp : Application() {
         private set
     val franchises = FranchiseStore()
     lateinit var updates: UpdateChecker
+        private set
+    lateinit var updateDismiss: UpdateDismissStore
         private set
     lateinit var api: MiruroApi
         private set
@@ -61,6 +64,7 @@ class MiruroApp : Application() {
         ResolvedPlaybackCache.attach(File(filesDir, "resolved-playback.json"))
         MirrorRankStore.attach(File(filesDir, "mirror-rank.json"))
         updates = UpdateChecker(this)
+        updateDismiss = UpdateDismissStore(File(filesDir, "update-dismissed.json"))
         updates.checkInBackground(
             kotlinx.coroutines.CoroutineScope(
                 kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO

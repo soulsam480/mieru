@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -40,6 +41,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import cx.miruro.app.MiruroApp
+import cx.miruro.app.data.UpdateInfo
 import cx.miruro.app.data.embed.PlaybackHandoff
 import cx.miruro.app.data.oneshows.MediaKind
 import cx.miruro.app.ui.components.SlateIcons
@@ -53,6 +55,9 @@ import cx.miruro.app.ui.player.FullscreenEffect
 import cx.miruro.app.ui.player.PlayerScreen
 import cx.miruro.app.ui.search.SearchScreen
 import cx.miruro.app.ui.settings.SettingsScreen
+import cx.miruro.app.ui.update.UpdatePromptCard
+import cx.miruro.app.ui.update.UpdatePromptViewModel
+import cx.miruro.app.ui.update.shouldShowUpdatePrompt
 
 private const val ROUTE_ANIME = "anime"
 private const val ROUTE_SHOWS_TV = "shows/tv"
@@ -91,6 +96,19 @@ fun MiruroNavHost(app: MiruroApp) {
             route == ROUTE_SHOWS_TV ||
             route == ROUTE_SHOWS_MOVIE ||
             route == ROUTE_SEARCH
+    val updatePrompt: UpdatePromptViewModel =
+        viewModel { UpdatePromptViewModel(app.updates, app.updateDismiss) }
+    val availableUpdate by app.updates.available.collectAsStateWithLifecycle()
+    val dismissedUpdate by app.updateDismiss.dismissed.collectAsStateWithLifecycle()
+    LaunchedEffect(availableUpdate?.version) {
+        updatePrompt.syncVersion(availableUpdate?.version)
+    }
+    val showUpdatePrompt =
+        route != null &&
+            route != ROUTE_SETTINGS &&
+            route != ROUTE_PLAYER &&
+            route != ROUTE_EMBED_PLAYER &&
+            shouldShowUpdatePrompt(availableUpdate, dismissedUpdate)
     val selectedSection =
         when {
             route == ROUTE_ANIME || route == ROUTE_SHOWS_TV || route == ROUTE_SHOWS_MOVIE -> route
@@ -113,11 +131,25 @@ fun MiruroNavHost(app: MiruroApp) {
         // The inner screens own the status bar inset; this scaffold only reserves room for tabs.
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
+            val update = availableUpdate
             if (showSections) {
-                SlateBottomBar(
-                    selectedRoute = selectedSection,
-                    onSelect = { sectionRoute -> nav.switchSection(sectionRoute) }
-                )
+                Column(Modifier.fillMaxWidth()) {
+                    if (showUpdatePrompt && update != null) {
+                        UpdatePromptArea(update, updatePrompt)
+                    }
+                    SlateBottomBar(
+                        selectedRoute = selectedSection,
+                        onSelect = { sectionRoute -> nav.switchSection(sectionRoute) }
+                    )
+                }
+            } else if (showUpdatePrompt && update != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                ) {
+                    UpdatePromptArea(update, updatePrompt)
+                }
             }
         }
     ) { padding ->
@@ -136,7 +168,6 @@ fun MiruroNavHost(app: MiruroApp) {
                         searchOrigin = ROUTE_ANIME
                         nav.navigate(ROUTE_SEARCH)
                     },
-                    updates = app.updates,
                     onOpenAnime = { anime ->
                         nav.navigate("detail/${anime.id}?title=${Uri.encode(anime.title.best())}")
                     },
@@ -375,6 +406,20 @@ fun MiruroNavHost(app: MiruroApp) {
             }
         }
     }
+}
+
+@Composable
+private fun UpdatePromptArea(info: UpdateInfo, prompt: UpdatePromptViewModel) {
+    val phase by prompt.phase.collectAsStateWithLifecycle()
+    UpdatePromptCard(
+        version = info.version,
+        apkSize = info.apkSize,
+        phase = phase,
+        onDownload = { prompt.startDownload(info) },
+        onInstall = prompt::installAgain,
+        onDismiss = { prompt.dismiss(info.version) },
+        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
+    )
 }
 
 @Composable
