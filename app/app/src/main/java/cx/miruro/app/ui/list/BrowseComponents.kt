@@ -55,7 +55,6 @@ import cx.miruro.app.ui.SlateTheme
 import cx.miruro.app.ui.SlateTypography
 import cx.miruro.app.ui.components.Artwork
 import cx.miruro.app.ui.components.ContinueCard
-import cx.miruro.app.ui.components.SlateCard
 import cx.miruro.app.ui.components.SlateIconButton
 import cx.miruro.app.ui.components.SlateIcons
 import cx.miruro.app.ui.components.SlatePillButton
@@ -239,39 +238,6 @@ internal fun BrowseSortTabs(selected: String, onSelect: (String) -> Unit) {
                         .background(if (active) colors.accent else colors.bg)
                 )
             }
-        }
-    }
-}
-
-@Composable
-internal fun UpdateBanner(version: String, onClick: () -> Unit) {
-    val colors = SlateTheme.colors
-    SlateCard(
-        modifier = Modifier.fillMaxWidth(),
-        radius = SlateRadii.Input,
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Version $version is available",
-                style = SlateTypography.Info,
-                color = colors.text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = "Install",
-                style = BrowseActionStyle,
-                color = colors.accentText,
-                maxLines = 1
-            )
         }
     }
 }

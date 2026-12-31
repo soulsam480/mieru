@@ -58,8 +58,9 @@ surface, and `#1E6E66` accent. The player is always dark.
   between seasons and episodes without leaving the player.
 - **Local and account-free.** Resume positions, continue watching, watchlist, and share links are
   stored on device. No account is required.
-- **In-app updates.** Checks GitHub releases and installs `app-release.apk` through the Android
-  package installer.
+- **In-app updates.** When a newer GitHub release is known, a dismissible bar above the bottom bar
+  offers `Update <version> available` with the download size and an `Update` button that downloads
+  `app-release.apk` and opens the Android package installer.
 
 ## Install
 
@@ -73,7 +74,7 @@ adb install -r app-release.apk
 Or sideload the APK on the phone and allow "install unknown apps". Mieru requires Android 8.0 or
 newer (`minSdk 26`).
 
-In-app updates check GitHub and install new releases in place from the Updates setting.
+In-app updates show a bar on the main screens, or can be checked manually in Settings → UPDATES.
 
 ## Features
 
@@ -147,8 +148,13 @@ delete non-active sources, `Test` / `Reset`; default `https://www.miruro.cx`), `
 `Auto-skip intro & outro` switch), `APPEARANCE` (`System` / `Light` / `Dark`), and `UPDATES`
 (`Installed <version>`, `Check`, and `Download & install` when an update is available).
 
-Updates check GitHub's latest release, download `app-release.apk`, and install it through the
-Android package installer. New versions use the same release signer and keep local data.
+Updates check GitHub's latest release and show a Slate-styled bar above the bottom bar on browse,
+Search, Library, and detail screens (hidden in Settings and the player) with `Update <version>
+available`, the download size, and an `Update` button that downloads `app-release.apk` and opens
+the Android package installer. Downloading shows `Downloading…` with a progress indicator and
+failures offer `Retry`; X dismisses that version until a newer release. Settings → UPDATES still
+offers `Check` and `Download & install`. New versions use the same release signer and keep local
+data.
 
 ## Build from source
 

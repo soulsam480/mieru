@@ -36,7 +36,6 @@ import cx.miruro.app.data.Anime
 import cx.miruro.app.data.ContinueItem
 import cx.miruro.app.data.MiruroApi
 import cx.miruro.app.data.ProgressStore
-import cx.miruro.app.data.UpdateChecker
 import cx.miruro.app.ui.SlateTheme
 import cx.miruro.app.ui.components.SlateIcons
 
@@ -48,14 +47,11 @@ fun ListScreen(
     onResume: (ContinueItem) -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSearch: () -> Unit,
-    updates: UpdateChecker
+    onOpenSearch: () -> Unit
 ) {
     val vm: ListViewModel = viewModel { ListViewModel(api, progress) }
     val state by vm.state.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
-
-    val availableUpdate by updates.available.collectAsStateWithLifecycle()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.refreshProgress()
@@ -125,11 +121,6 @@ fun ListScreen(
             }
             item(key = "sort-tabs", span = { GridItemSpan(maxLineSpan) }) {
                 BrowseSortTabs(selected = state.sort, onSelect = vm::onSortChange)
-            }
-            availableUpdate?.let { update ->
-                item(key = "update-banner", span = { GridItemSpan(maxLineSpan) }) {
-                    UpdateBanner(version = update.version, onClick = onOpenSettings)
-                }
             }
             state.error?.takeIf { state.items.isNotEmpty() }?.let { message ->
                 item(key = "inline-error", span = { GridItemSpan(maxLineSpan) }) {
