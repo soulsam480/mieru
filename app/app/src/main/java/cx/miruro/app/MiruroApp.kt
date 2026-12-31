@@ -8,6 +8,7 @@ import cx.miruro.app.data.PlaybackPrefsStore
 import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.SourceStore
 import cx.miruro.app.data.StyleStore
+import cx.miruro.app.data.ThemeModeStore
 import cx.miruro.app.data.UpdateChecker
 import cx.miruro.app.data.WatchlistStore
 import cx.miruro.app.data.embed.MirrorRankStore
@@ -38,6 +39,8 @@ class MiruroApp : Application() {
         private set
     lateinit var watchlist: WatchlistStore
         private set
+    lateinit var theme: ThemeModeStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -54,6 +57,7 @@ class MiruroApp : Application() {
         prefs = PlaybackPrefsStore(File(filesDir, "track-preference.txt"))
         autoSkip = AutoSkipStore(File(filesDir, "auto-skip.json"))
         watchlist = WatchlistStore(File(filesDir, "watchlist.json"))
+        theme = ThemeModeStore(File(filesDir, "theme.json"))
         ResolvedPlaybackCache.attach(File(filesDir, "resolved-playback.json"))
         MirrorRankStore.attach(File(filesDir, "mirror-rank.json"))
         updates = UpdateChecker(this)

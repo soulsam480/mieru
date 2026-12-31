@@ -11,6 +11,7 @@ import cx.miruro.app.data.ResolvedStream
 import cx.miruro.app.data.SkipTime
 import cx.miruro.app.data.StreamOption
 import cx.miruro.app.data.StreamPicker
+import cx.miruro.app.data.displayTitle
 import cx.miruro.app.data.embed.PlaybackRequest
 import cx.miruro.app.data.embed.ResolutionSession
 import cx.miruro.app.data.embed.ResolvedPlaybackCache
@@ -53,6 +54,8 @@ data class PlayerUiState(
     val title: String = "",
     /** "S1 E1" or "Movie" for 1waves playback; null keeps the anime "EP n" label. */
     val caption: String? = null,
+    /** Current episode name when the catalogue has it; shown after the caption. */
+    val episodeTitle: String? = null,
     val poster: String? = null,
     /** True when playback came through 1waves embed resolution. */
     val embedPlayback: Boolean = false,
@@ -108,6 +111,7 @@ internal fun PlayerUiState.forEpisode(
     season = target.season,
     episode = target.episode,
     caption = caption,
+    episodeTitle = null,
     startPositionMs = startMs,
     options = emptyList(),
     pendingSources = emptyList(),
@@ -200,6 +204,7 @@ class PlayerViewModel(
                         _state.update {
                             if (it.artworkUrl == null) it.copy(artworkUrl = fetched) else it
                         }
+                        refreshPickerIfOpen()
                     }
                 }
             }
@@ -280,6 +285,8 @@ class PlayerViewModel(
         _state.update {
             it.copy(
                 episode = episode,
+                episodeTitle =
+                    it.episodes.firstOrNull { item -> item.number == episode }?.displayTitle(),
                 skipTimes = emptyList(),
                 loading = true,
                 error = null,
@@ -351,8 +358,13 @@ class PlayerViewModel(
             val envelope = api.episodes(media)
             if (_state.value.mediaId == media) {
                 animeEpisodesError = null
-                _state.update {
-                    it.copy(episodes = envelope.data.sortedBy { episode -> episode.episodeNumber })
+                val sorted = envelope.data.sortedBy { episode -> episode.episodeNumber }
+                _state.update { state ->
+                    state.copy(
+                        episodes = sorted,
+                        episodeTitle =
+                            sorted.firstOrNull { it.number == state.episode }?.displayTitle()
+                    )
                 }
             }
         } catch (cancel: CancellationException) {
@@ -700,7 +712,8 @@ class PlayerViewModel(
                     animePickerItems(
                         episodes = current.episodes,
                         currentEpisode = current.episode,
-                        watched = watched
+                        watched = watched,
+                        fallbackArtworkUrl = current.artworkUrl
                     ),
                 loading = empty && animeEpisodesLoading,
                 error = if (empty && !animeEpisodesLoading) animeEpisodesError else null
@@ -947,6 +960,12 @@ class PlayerViewModel(
                 selected = 0,
                 startPositionMs = result.startMs,
                 caption = result.caption,
+                episodeTitle =
+                    tvEpisodes[result.season]
+                        ?.firstOrNull { it.number == result.episode }
+                        ?.title
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() },
                 season = result.season,
                 episode = result.episode,
                 loading = false,
@@ -1108,10 +1127,29 @@ class PlayerViewModel(
                     current.episode,
                     EpisodeDirection.NEXT
                 )
-            if (current.previousTarget == previous && current.nextTarget == next) {
+            val loaded = tvEpisodes[current.season]
+            val episodeTitle =
+                if (loaded != null) {
+                    loaded
+                        .firstOrNull { it.number == current.episode }
+                        ?.title
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                } else {
+                    current.episodeTitle
+                }
+            if (
+                current.previousTarget == previous &&
+                current.nextTarget == next &&
+                current.episodeTitle == episodeTitle
+            ) {
                 current
             } else {
-                current.copy(previousTarget = previous, nextTarget = next)
+                current.copy(
+                    previousTarget = previous,
+                    nextTarget = next,
+                    episodeTitle = episodeTitle
+                )
             }
         }
     }

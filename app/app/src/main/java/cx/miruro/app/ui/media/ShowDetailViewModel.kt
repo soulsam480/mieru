@@ -52,11 +52,17 @@ data class ShowDetailUiState(
     /** Mirrors still to try: the player resolves them behind playback. */
     val resolvedAlternates: List<MirrorSource> = emptyList(),
     val resolvedSubtitles: List<Subtitle> = emptyList(),
-    val resolveError: String? = null
+    val resolveError: String? = null,
+    /** Primary Continue target for TV; null until the detail loads. */
+    val playTarget: TvPlayTarget? = null
 ) {
     /** Newest-first rows for display; [episodes] stays ascending for playback navigation. */
     val displayEpisodes: List<MediaEpisode>
         get() = episodes.sortedByDescending { it.number }
+
+    /** Rows in the order the detail page renders them: lowest episode number first. */
+    val ascendingEpisodes: List<MediaEpisode>
+        get() = displayEpisodes.sortedBy { it.number }
 }
 
 class ShowDetailViewModel(
@@ -93,6 +99,12 @@ class ShowDetailViewModel(
                 runCatching { api.detail(id, kind) }
                     .onSuccess { detail ->
                         val season = defaultSeason(detail.seasons)
+                        val target =
+                            if (detail.kind == MediaKind.TV) {
+                                playTargetFor(id, detail.seasons, season?.number, emptyList())
+                            } else {
+                                null
+                            }
                         _state.update {
                             it.copy(
                                 detail = detail,
@@ -101,7 +113,8 @@ class ShowDetailViewModel(
                                 selectedSeason = season?.number,
                                 episodes = emptyList(),
                                 watched = emptyMap(),
-                                episodesError = null
+                                episodesError = null,
+                                playTarget = target
                             )
                         }
                         if (detail.kind == MediaKind.TV && season != null) {
@@ -139,8 +152,33 @@ class ShowDetailViewModel(
         val season = current.selectedSeason ?: return
         val watched = watchedByEpisode(progress, kind, mediaId, season, current.episodes)
         _state.update { state ->
-            if (state.selectedSeason == season) state.copy(watched = watched) else state
+            if (state.selectedSeason == season) {
+                val target =
+                    if (kind == MediaKind.TV) {
+                        playTargetFor(
+                            mediaId,
+                            state.detail?.seasons.orEmpty(),
+                            season,
+                            state.episodes
+                        )
+                    } else {
+                        state.playTarget
+                    }
+                state.copy(watched = watched, playTarget = target)
+            } else {
+                state
+            }
         }
+    }
+
+    /** The TV Continue target recomputed from saved progress across every season. */
+    private fun playTargetFor(
+        id: String,
+        seasons: List<SeasonInfo>,
+        selectedSeason: Int?,
+        episodes: List<MediaEpisode>
+    ): TvPlayTarget = tvPlayTarget(seasons, selectedSeason, episodes) { season, episode ->
+        progress.progressOf(kind.name, id, season, episode)
     }
 
     private fun loadSeason(id: String, number: Int) {
@@ -158,12 +196,26 @@ class ShowDetailViewModel(
             viewModelScope.launch {
                 runCatching { api.season(id, number) }
                     .onSuccess { episodes ->
-                        _state.update {
-                            it.copy(
+                        val watched =
+                            watchedByEpisode(progress, kind, id, number, episodes)
+                        _state.update { state ->
+                            val target =
+                                if (kind == MediaKind.TV) {
+                                    playTargetFor(
+                                        id,
+                                        state.detail?.seasons.orEmpty(),
+                                        number,
+                                        episodes
+                                    )
+                                } else {
+                                    state.playTarget
+                                }
+                            state.copy(
                                 episodes = episodes,
-                                watched = watchedByEpisode(progress, kind, id, number, episodes),
+                                watched = watched,
                                 episodesLoading = false,
-                                episodesError = null
+                                episodesError = null,
+                                playTarget = target
                             )
                         }
                     }
@@ -328,3 +380,54 @@ internal fun defaultSeason(seasons: List<SeasonInfo>): SeasonInfo? =
     seasons.firstOrNull { it.number == 1 && it.episodeCount > 0 }
         ?: seasons.firstOrNull { it.episodeCount > 0 }
         ?: seasons.firstOrNull()
+
+/** Where the TV detail's primary Continue button starts; [startMs] resumes saved progress. */
+data class TvPlayTarget(
+    val season: Int,
+    val episode: Int,
+    val startMs: Long,
+    /** True when the target was picked from a saved progress entry. */
+    val hasProgress: Boolean = false
+)
+
+/**
+ * The TV resume target: the first episode (season order, then episode number) with unfinished
+ * saved progress, else season 1 episode 1. Seasons other than the selected one only know their
+ * reported episode count, so those numbers are the candidates for their progress entries.
+ */
+internal fun tvPlayTarget(
+    seasons: List<SeasonInfo>,
+    selectedSeason: Int?,
+    selectedEpisodes: List<MediaEpisode>,
+    progressOf: (season: Int, episode: Int) -> EpisodeProgress?
+): TvPlayTarget {
+    val positive = seasons.filter { it.number > 0 }
+    val ordered = (if (positive.isNotEmpty()) positive else seasons).sortedBy { it.number }
+    for (season in ordered) {
+        val numbers =
+            when {
+                season.number == selectedSeason && selectedEpisodes.isNotEmpty() ->
+                    selectedEpisodes.map { it.number }.sorted()
+
+                season.episodeCount > 0 -> (1..season.episodeCount).toList()
+
+                else -> emptyList()
+            }
+        for (episode in numbers) {
+            val saved = progressOf(season.number, episode) ?: continue
+            if (!saved.isFinished) {
+                return TvPlayTarget(
+                    season = season.number,
+                    episode = episode,
+                    startMs = resumeStartMs(mapOf(episode to saved), episode),
+                    hasProgress = true
+                )
+            }
+        }
+    }
+    val fallbackSeason =
+        seasons.firstOrNull { it.number == 1 }?.number
+            ?: ordered.firstOrNull()?.number
+            ?: 1
+    return TvPlayTarget(season = fallbackSeason, episode = 1, startMs = 0L)
+}

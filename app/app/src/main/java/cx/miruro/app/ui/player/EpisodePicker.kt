@@ -110,7 +110,8 @@ internal fun animePickerItems(
     episodes: List<Episode>,
     currentEpisode: Int,
     watched: Map<Int, EpisodeProgress>,
-    today: LocalDate = LocalDate.now()
+    today: LocalDate = LocalDate.now(),
+    fallbackArtworkUrl: String? = null
 ): List<AnimePickerItem> {
     val released = releasedEpisodeNumbers(episodes, today)
     return episodes
@@ -130,7 +131,9 @@ internal fun animePickerItems(
                             episode.durationSeconds?.let { "${it / 60} min" }
                         ).joinToString(" · ")
                     },
-                thumbnailUrl = episode.thumbnailUrl,
+                thumbnailUrl =
+                    episode.thumbnailUrl?.takeIf { it.isNotBlank() }
+                        ?: fallbackArtworkUrl?.takeIf { it.isNotBlank() },
                 progressFraction = watched[episode.number]?.fraction?.takeIf { it > 0.01f },
                 released = isReleased,
                 current = episode.number == currentEpisode

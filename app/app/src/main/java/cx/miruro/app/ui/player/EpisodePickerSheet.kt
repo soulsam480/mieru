@@ -1,60 +1,59 @@
 package cx.miruro.app.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import cx.miruro.app.data.oneshows.SeasonInfo
+import cx.miruro.app.ui.LocalSlateColors
+import cx.miruro.app.ui.SlateRadii
+import cx.miruro.app.ui.SlateStrokes
+import cx.miruro.app.ui.SlateTypography
+import cx.miruro.app.ui.components.Artwork
+import cx.miruro.app.ui.components.SlateIcons
+import cx.miruro.app.ui.components.SlateProgressBar
 
 @Composable
 internal fun EpisodePickerContent(
     state: EpisodePickerState,
     onSelectSeason: (Int) -> Unit,
     onRetry: () -> Unit,
-    onSelectEpisode: (season: Int, episode: Int) -> Unit
+    onSelectEpisode: (season: Int, episode: Int) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     when (state) {
         EpisodePickerState.Hidden -> Unit
-        is EpisodePickerState.Tv -> TvPickerContent(state, onSelectSeason, onRetry, onSelectEpisode)
-        is EpisodePickerState.Anime -> AnimePickerContent(state, onRetry, onSelectEpisode)
+
+        is EpisodePickerState.Tv ->
+            TvPickerContent(state, onSelectSeason, onRetry, onSelectEpisode, modifier)
+
+        is EpisodePickerState.Anime -> AnimePickerContent(state, onRetry, onSelectEpisode, modifier)
     }
 }
 
@@ -63,21 +62,19 @@ private fun TvPickerContent(
     state: EpisodePickerState.Tv,
     onSelectSeason: (Int) -> Unit,
     onRetry: () -> Unit,
-    onSelectEpisode: (season: Int, episode: Int) -> Unit
+    onSelectEpisode: (season: Int, episode: Int) -> Unit,
+    modifier: Modifier
 ) {
-    val maxHeight = sheetMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
     LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = maxHeight),
-        contentPadding = PaddingValues(bottom = 28.dp)
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
-        item { PickerTitle("Episodes") }
         if (state.seasons.isNotEmpty()) {
             item {
-                SeasonChips(
+                SeasonChipsRow(
                     seasons = state.seasons,
                     selectedSeason = state.selectedSeason,
+                    episodeCount = state.items.size,
                     onSelect = onSelectSeason
                 )
             }
@@ -123,16 +120,13 @@ private fun TvPickerContent(
 private fun AnimePickerContent(
     state: EpisodePickerState.Anime,
     onRetry: () -> Unit,
-    onSelectEpisode: (season: Int, episode: Int) -> Unit
+    onSelectEpisode: (season: Int, episode: Int) -> Unit,
+    modifier: Modifier
 ) {
-    val maxHeight = sheetMaxHeightDp(LocalConfiguration.current.screenHeightDp).dp
     LazyColumn(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = maxHeight),
-        contentPadding = PaddingValues(bottom = 28.dp)
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(bottom = 24.dp)
     ) {
-        item { PickerTitle("Episodes") }
         when {
             state.loading -> item { PickerLoading() }
 
@@ -159,66 +153,79 @@ private fun AnimePickerContent(
 }
 
 @Composable
-private fun PickerTitle(title: String) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp)
-    )
-}
-
-@Composable
-private fun SeasonChips(seasons: List<SeasonInfo>, selectedSeason: Int?, onSelect: (Int) -> Unit) {
-    LazyRow(
-        modifier = Modifier.padding(bottom = 8.dp),
-        contentPadding = PaddingValues(horizontal = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+private fun SeasonChipsRow(
+    seasons: List<SeasonInfo>,
+    selectedSeason: Int?,
+    episodeCount: Int,
+    onSelect: (Int) -> Unit
+) {
+    val colors = LocalSlateColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 8.dp)
+            .height(34.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        items(seasons, key = { it.number }) { season ->
-            val selected = season.number == selectedSeason
-            Row(
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(PlayerTokens.PillShape)
-                    .background(
-                        if (selected) {
-                            PlayerTokens.SheetSelected
-                        } else {
-                            Color.White.copy(alpha = 0.06f)
-                        }
-                    )
-                    .selectable(selected = selected, role = Role.Tab) {
-                        if (!selected) onSelect(season.number)
-                    }
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (selected) {
-                    Icon(
-                        Icons.Filled.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Text(
-                    season.name.ifBlank { "Season ${season.number}" },
-                    color =
-                        if (selected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 18.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(seasons, key = { it.number }) { season ->
+                SeasonChip(
+                    season = season,
+                    selected = season.number == selectedSeason,
+                    onClick = { onSelect(season.number) }
                 )
             }
         }
+        if (episodeCount > 0) {
+            Text(
+                "$episodeCount eps",
+                style = SlateTypography.Count,
+                color = colors.text2,
+                maxLines = 1,
+                modifier = Modifier.padding(start = 4.dp, end = 18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeasonChip(season: SeasonInfo, selected: Boolean, onClick: () -> Unit) {
+    val colors = LocalSlateColors.current
+    val shape = RoundedCornerShape(SlateRadii.SeasonChip)
+    Box(
+        modifier = Modifier
+            .height(34.dp)
+            .clip(shape)
+            .background(if (selected) colors.accentSoft else colors.surface2)
+            .then(
+                if (selected) {
+                    Modifier
+                } else {
+                    Modifier.border(SlateStrokes.Default, colors.line, shape)
+                }
+            )
+            .selectable(selected = selected, role = Role.Tab) {
+                if (!selected) onClick()
+            }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            season.name.ifBlank { "Season ${season.number}" },
+            color = if (selected) colors.accentText else colors.text2,
+            style =
+                if (selected) {
+                    PlayerType.SeasonChipActive
+                } else {
+                    PlayerType.SeasonChipInactive
+                },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -233,115 +240,85 @@ private fun EpisodePickerRow(
     released: Boolean,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (current) PlayerTokens.SheetSelected else Color.Transparent)
-            .selectable(
-                selected = current,
-                enabled = released,
-                role = Role.Button,
-                onClick = onClick
-            )
-            .alpha(if (released) 1f else 0.45f)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
+    val colors = LocalSlateColors.current
+    Column(Modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
-                .width(96.dp)
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            if (!thumbnailUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = thumbnailUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
+                .fillMaxWidth()
+                .alpha(if (released) 1f else 0.45f)
+                .selectable(
+                    selected = current,
+                    enabled = released,
+                    role = Role.Button,
+                    onClick = onClick
                 )
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(4.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                number.toString(),
+                style = PlayerType.EpisodeNumber,
+                color = if (current) colors.accent else colors.text3,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier.width(16.dp)
+            )
+            Artwork(
+                model = thumbnailUrl,
+                contentDescription = null,
+                title = number.toString(),
+                modifier = Modifier.size(72.dp, 40.dp),
+                shape = RoundedCornerShape(SlateRadii.SheetThumb),
+                sheetThumb = true,
+                showBlackCircle = false
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    number.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-        }
-
-        Spacer(Modifier.width(12.dp))
-
-        Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                color =
-                    if (current) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (supporting.isNotBlank()) {
-                Text(
-                    supporting,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    title,
+                    style = PlayerType.EpisodeTitle,
+                    color = colors.text,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (supporting.isNotBlank()) {
+                    Text(
+                        supporting,
+                        style = SlateTypography.SubtitleAction,
+                        color = colors.text2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (progressFraction != null && progressFraction > 0.01f) {
+                    SlateProgressBar(
+                        progress = progressFraction,
+                        modifier = Modifier.widthIn(max = 150.dp).fillMaxWidth(),
+                        trackColor = colors.line,
+                        fillColor = colors.accent
+                    )
+                }
             }
-            if (progressFraction != null && progressFraction > 0.01f) {
-                Spacer(Modifier.height(5.dp))
-                LinearProgressIndicator(
-                    progress = { progressFraction.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+            if (current) {
+                Icon(
+                    SlateIcons.PlayCircle,
+                    contentDescription = "Now playing",
+                    tint = colors.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            } else if (!released) {
+                Icon(
+                    SlateIcons.Lock,
+                    contentDescription = "Locked",
+                    tint = colors.text3,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
-
-        Spacer(Modifier.width(8.dp))
-
-        Icon(
-            when {
-                !released -> Icons.Filled.Lock
-                current -> Icons.Filled.Check
-                else -> Icons.Filled.PlayArrow
-            },
-            contentDescription =
-                when {
-                    !released -> "Locked"
-                    current -> "Now playing"
-                    else -> null
-                },
-            tint =
-                if (current) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            modifier = Modifier.size(20.dp)
-        )
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.line))
     }
 }
 
@@ -354,7 +331,7 @@ private fun PickerLoading() {
         contentAlignment = Alignment.Center
     ) {
         CircularProgressIndicator(
-            color = MaterialTheme.colorScheme.primary,
+            color = LocalSlateColors.current.accent,
             strokeWidth = 2.dp,
             modifier = Modifier.size(24.dp)
         )
@@ -363,24 +340,27 @@ private fun PickerLoading() {
 
 @Composable
 private fun PickerError(message: String, onRetry: () -> Unit) {
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
+    val colors = LocalSlateColors.current
+    Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
         Text(
             "Could not load episodes",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            style = SlateTypography.SheetRowTitle,
+            color = colors.text
         )
         if (message.isNotBlank()) {
             Text(
                 message,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = SlateTypography.SubtitleAction,
+                color = colors.text2,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 44.dp)) {
-            Text("Retry")
-        }
+        PlayerFlatButton(
+            label = "Retry",
+            onClick = onRetry,
+            color = colors.accent
+        )
     }
 }
 
@@ -388,8 +368,8 @@ private fun PickerError(message: String, onRetry: () -> Unit) {
 private fun PickerMessage(message: String) {
     Text(
         message,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
+        style = SlateTypography.SubtitleAction,
+        color = LocalSlateColors.current.text2,
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
     )
 }

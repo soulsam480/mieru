@@ -46,6 +46,10 @@ data class DetailUiState(
     val displayEpisodes: List<Episode>
         get() = episodes.sortedByDescending { it.episodeNumber }
 
+    /** Rows in the order the detail page renders them: lowest episode number first. */
+    val ascendingEpisodes: List<Episode>
+        get() = displayEpisodes.sortedBy { it.number }
+
     /** First released episode that is unwatched or unfinished; falls back to the last one. */
     fun nextEpisode(): Int {
         val available = releasedEpisodes
