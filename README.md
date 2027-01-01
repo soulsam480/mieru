@@ -23,8 +23,11 @@ surface, and `#1E6E66` accent. The player is always dark.
 - **Three sections plus a library.** Anime reads Miruro-compatible sources; TV and Movies read the
   1waves catalogue; Library and Settings cover saved progress and configuration. Both catalogue
   hosts are configurable in Settings. The top bar shows the section name (`Anime` / `TV` / `Movies`,
-  `Mieru` on Search) with Library (bookmark) and Settings (gear) icons; the bottom bar has three
-  tabs: Anime / TV / Movies.
+  `Mieru` on Search) with Library (bookmark) and Settings (gear) icons; Search adds a Back arrow
+  beside `Mieru` that returns to the section it came from, and tapping that section's bottom tab
+  does the same. The bottom bar has three tabs: Anime / TV / Movies. Section switches and the
+  player crossfade; pushed pages use a short slide, and predictive back follows the same motion
+  instead of shrinking the screen toward the centre.
 - **Browsing.** Anime, TV, and Movies have a search field opening the Search screen with an
   icon-only `Genres` button (sliders icon) at its right end opening a bottom sheet (All, Action,
   Adventure, Comedy, Drama, Fantasy, Mystery, Romance, Sci-Fi, Slice of Life, Sports; TV and Movies

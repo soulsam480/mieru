@@ -59,17 +59,17 @@ import cx.miruro.app.ui.update.UpdatePromptCard
 import cx.miruro.app.ui.update.UpdatePromptViewModel
 import cx.miruro.app.ui.update.shouldShowUpdatePrompt
 
-private const val ROUTE_ANIME = "anime"
-private const val ROUTE_SHOWS_TV = "shows/tv"
-private const val ROUTE_SHOWS_MOVIE = "shows/movie"
+internal const val ROUTE_ANIME = "anime"
+internal const val ROUTE_SHOWS_TV = "shows/tv"
+internal const val ROUTE_SHOWS_MOVIE = "shows/movie"
 private const val ROUTE_SEARCH = "search"
 private const val ROUTE_SHOW_DETAIL =
     "shows/{kind}/{id}?title={title}&season={season}&episode={episode}&resume={resume}"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_LIBRARY = "library"
 private const val ROUTE_DETAIL = "detail/{id}?title={title}"
-private const val ROUTE_PLAYER = "player/{id}/{ep}?title={title}"
-private const val ROUTE_EMBED_PLAYER = "embed-player"
+internal const val ROUTE_PLAYER = "player/{id}/{ep}?title={title}"
+internal const val ROUTE_EMBED_PLAYER = "embed-player"
 
 private data class Section(val route: String, val label: String, val icon: ImageVector)
 
@@ -139,7 +139,13 @@ fun MiruroNavHost(app: MiruroApp) {
                     }
                     SlateBottomBar(
                         selectedRoute = selectedSection,
-                        onSelect = { sectionRoute -> nav.switchSection(sectionRoute) }
+                        onSelect = { sectionRoute ->
+                            nav.selectSection(
+                                sectionRoute = sectionRoute,
+                                fromSearch = route == ROUTE_SEARCH,
+                                searchOrigin = searchOrigin
+                            )
+                        }
                     )
                 }
             } else if (showUpdatePrompt && update != null) {
@@ -156,7 +162,13 @@ fun MiruroNavHost(app: MiruroApp) {
         NavHost(
             navController = nav,
             startDestination = ROUTE_ANIME,
-            modifier = Modifier.padding(bottom = padding.calculateBottomPadding())
+            modifier = Modifier.padding(bottom = padding.calculateBottomPadding()),
+            enterTransition = { slateEnter() },
+            exitTransition = { slateExit() },
+            popEnterTransition = { slatePopEnter() },
+            popExitTransition = { slatePopExit() },
+            predictivePopEnterTransition = { swipeEdge -> slatePredictivePopEnter(swipeEdge) },
+            predictivePopExitTransition = { swipeEdge -> slatePredictivePopExit(swipeEdge) }
         ) {
             composable(ROUTE_ANIME) {
                 ListScreen(
@@ -246,6 +258,7 @@ fun MiruroNavHost(app: MiruroApp) {
                 SearchScreen(
                     api = app.api,
                     oneShows = app.oneShows,
+                    onBack = { nav.popBackStack() },
                     onOpenLibrary = { nav.navigate(ROUTE_LIBRARY) },
                     onOpenSettings = { nav.navigate(ROUTE_SETTINGS) },
                     onOpenAnime = { anime ->
@@ -485,9 +498,27 @@ private fun SlateBottomBar(selectedRoute: String?, onSelect: (String) -> Unit) {
     }
 }
 
+/**
+ * Bottom-bar selection. Tapping the tab of the section Search was opened from closes Search and
+ * lands on that section's home; tapping another tab closes Search before switching sections, so
+ * Search is never restored into a section's saved state.
+ */
+private fun NavHostController.selectSection(
+    sectionRoute: String,
+    fromSearch: Boolean,
+    searchOrigin: String
+) {
+    if (fromSearch) {
+        popBackStack(ROUTE_SEARCH, inclusive = true)
+        if (sectionRoute == searchOrigin) return
+    }
+    switchSection(sectionRoute)
+}
+
 private fun NavHostController.switchSection(route: String) {
     navigate(route) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
         restoreState = true
     }
 }

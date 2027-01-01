@@ -91,21 +91,34 @@ private val SheetPrimaryStyle =
     TextStyle(fontFamily = Manrope, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
 
 @Composable
-internal fun BrowseAppBar(title: String, onOpenLibrary: () -> Unit, onOpenSettings: () -> Unit) {
+internal fun BrowseAppBar(
+    title: String,
+    onOpenLibrary: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onBack: (() -> Unit)? = null
+) {
     val colors = SlateTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(40.dp)
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = if (onBack == null) 16.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (onBack != null) {
+            SlateIconButton(
+                icon = SlateIcons.ArrowLeft,
+                contentDescription = "Back",
+                onClick = onBack
+            )
+            Spacer(Modifier.width(2.dp))
+        }
         Text(
             text = title,
             style = SlateTypography.Wordmark,
             color = colors.text,
-            maxLines = 1
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
         )
         Row(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
