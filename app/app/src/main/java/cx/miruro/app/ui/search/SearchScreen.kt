@@ -62,6 +62,7 @@ private val ResultTitleLightStyle =
 fun SearchScreen(
     api: MiruroApi,
     oneShows: OneShowsApi,
+    onBack: () -> Unit,
     onOpenLibrary: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAnime: (Anime) -> Unit,
@@ -89,7 +90,11 @@ fun SearchScreen(
         BrowseAppBar(
             title = "Mieru",
             onOpenLibrary = onOpenLibrary,
-            onOpenSettings = onOpenSettings
+            onOpenSettings = onOpenSettings,
+            onBack = {
+                keyboard?.hide()
+                onBack()
+            }
         )
 
         SlateSearchField(

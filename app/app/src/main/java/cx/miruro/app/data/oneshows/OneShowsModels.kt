@@ -50,12 +50,6 @@ internal val OneShowsJson =
 // ---------- wire ----------
 
 @Serializable
-internal data class TrendingDto(
-    val success: Boolean = false,
-    @SerialName("tmdbIds") val tmdbIds: List<String> = emptyList()
-)
-
-@Serializable
 internal data class SearchDto(
     val page: Int = 1,
     val results: List<SearchResultDto> = emptyList(),
@@ -133,6 +127,11 @@ internal fun SearchResultDto.toCard(): MediaCard? {
         "movie" -> MediaKind.MOVIE
         else -> return null
     }
+    return toCard(kind)
+}
+
+/** Discover rows carry no `media_type`, so the caller supplies the kind. */
+internal fun SearchResultDto.toCard(kind: MediaKind): MediaCard? {
     val numericId = id ?: return null
 
     return MediaCard(
@@ -144,6 +143,13 @@ internal fun SearchResultDto.toCard(): MediaCard? {
         score = voteAverage
     )
 }
+
+/** Discover and recommendation rows carry no reliable kind, so the caller supplies it. */
+internal fun SearchDto.toMediaPage(kind: MediaKind): MediaPage = MediaPage(
+    items = results.mapNotNull { it.toCard(kind) },
+    page = page,
+    totalPages = totalPages
+)
 
 internal fun TvDetailDto.toDetail(id: String): MediaDetail = MediaDetail(
     id = id,

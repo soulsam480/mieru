@@ -9,9 +9,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 private data class OneShowsConfig(val site: String = "")
 
 /**
- * Where the 1waves catalogue lives. One URL, because the site's own deployment decides its
- * subdomains: the trending list is served by the `db.` host, so the app derives it from whichever
- * site is configured.
+ * Where the 1waves catalogue lives. One URL: the configured site serves the catalogue and API, and
+ * its host label selects the feed for embed providers.
  */
 class OneShowsStore(private val file: File) {
 
@@ -83,12 +82,6 @@ class OneShowsStore(private val file: File) {
             val uri = runCatching { withScheme.toHttpUrl() }.getOrNull() ?: return null
             if (uri.host.isBlank()) return null
             return uri.newBuilder().build().toString().trimEnd('/')
-        }
-
-        fun deriveDatabase(site: String): String {
-            val url = runCatching { site.toHttpUrl() }.getOrNull() ?: return "https://db.1waves.gd"
-            val host = url.host.removePrefix("www.")
-            return "${url.scheme}://db.$host"
         }
 
         fun feedName(site: String): String {

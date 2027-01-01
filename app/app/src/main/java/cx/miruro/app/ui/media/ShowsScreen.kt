@@ -6,18 +6,26 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
@@ -29,6 +37,7 @@ import cx.miruro.app.data.ContinueItem
 import cx.miruro.app.data.ProgressStore
 import cx.miruro.app.data.oneshows.MediaCard
 import cx.miruro.app.data.oneshows.MediaKind
+import cx.miruro.app.data.oneshows.MediaSort
 import cx.miruro.app.data.oneshows.OneShowsApi
 import cx.miruro.app.ui.SlateTheme
 import cx.miruro.app.ui.components.SlateIcons
@@ -37,6 +46,7 @@ import cx.miruro.app.ui.list.BrowseLoadingBar
 import cx.miruro.app.ui.list.BrowsePosterCard
 import cx.miruro.app.ui.list.BrowseSearchRow
 import cx.miruro.app.ui.list.BrowseSectionHeader
+import cx.miruro.app.ui.list.BrowseSortTabs
 import cx.miruro.app.ui.list.CenteredBlock
 import cx.miruro.app.ui.list.ContinueSection
 import cx.miruro.app.ui.list.EmptyState
@@ -58,16 +68,47 @@ fun ShowsScreen(
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit
 ) {
-    val vm: ShowsViewModel = viewModel(key = "shows-${kind.name}") { ShowsViewModel(api, kind) }
+    val vm: ShowsViewModel =
+        viewModel(key = "shows-${kind.name}") { ShowsViewModel(api, kind, progress) }
     val state by vm.state.collectAsStateWithLifecycle()
+    val gridState = rememberLazyGridState()
 
     // Recomputed whenever anything is watched and again on resume, so coming back from the
-    // player always shows the new row.
+    // player always shows fresh Continue watching items.
     val progressRevision by progress.revision.collectAsStateWithLifecycle()
     var resumeRefresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeRefresh++ }
     val continueItems = remember(progressRevision, resumeRefresh, kind) {
         progress.continueWatching(kind.name)
+    }
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val last =
+                info.visibleItemsInfo.lastOrNull()?.index
+                    ?: return@derivedStateOf false
+            val total = info.totalItemsCount
+            total > 0 && last >= total - 4
+        }
+    }
+    LaunchedEffect(shouldLoadMore, state.error, state.loadingMore, state.loading) {
+        // A failed page waits for the Retry row instead of re-firing on every recomposition.
+        if (shouldLoadMore && state.hasMore && state.error == null &&
+            !state.loadingMore && !state.loading
+        ) {
+            vm.loadMore()
+        }
+    }
+
+    // Saved, so returning from a title does not look like a key change and jump the grid to top.
+    val feedKey = "${state.sort}|${state.genres.sorted().joinToString(",")}"
+    var feedKeys by rememberSaveable { mutableStateOf(feedKey) }
+    LaunchedEffect(feedKey) {
+        if (feedKey != feedKeys) {
+            feedKeys = feedKey
+            gridState.scrollToItem(0)
+        }
     }
 
     var genresOpen by rememberSaveable { mutableStateOf(false) }
@@ -87,6 +128,7 @@ fun ShowsScreen(
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
             modifier = Modifier.fillMaxSize(),
+            state = gridState,
             contentPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
@@ -101,6 +143,13 @@ fun ShowsScreen(
                     placeholder = browseSearchPlaceholder(kind),
                     onSearchClick = onOpenSearch,
                     onGenresClick = { genresOpen = true }
+                )
+            }
+            item(key = "sort-tabs", span = { GridItemSpan(maxLineSpan) }) {
+                BrowseSortTabs(
+                    selected = state.sort,
+                    onSelect = vm::onSortChange,
+                    tabs = MediaSort.tabs(state.forYouAvailable)
                 )
             }
             state.error?.takeIf { state.items.isNotEmpty() }?.let { message ->
@@ -158,7 +207,25 @@ fun ShowsScreen(
                             )
                         }
                     }
-                    if (state.items.isEmpty() && !state.loading) {
+                    if (state.loadingMore) {
+                        item(key = "loading-more", span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = colors.accent,
+                                    strokeWidth = 2.dp
+                                )
+                            }
+                        }
+                    }
+                    if (state.items.isEmpty() && !state.loading && !state.loadingMore &&
+                        continueItems.isEmpty()
+                    ) {
                         item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                             CenteredBlock { EmptyState("Nothing found") }
                         }
