@@ -29,11 +29,14 @@ surface, and `#1E6E66` accent. The player is always dark.
   icon-only `Genres` button (sliders icon) at its right end opening a bottom sheet (All, Action,
   Adventure, Comedy, Drama, Fantasy, Mystery, Romance, Sci-Fi, Slice of Life, Sports; TV and Movies
   omit `Slice of Life` and `Sports`, which have no TMDB match; multi-select, Clear / Show results).
-  Anime adds sort tabs Latest (default), Trending, Popular, Top rated, A–Z. Below a `Continue
-  watching` shelf, a vertical 3-column poster grid shows all loaded titles, with a header naming the
-  selected genres joined with `·` only when a genre filter is active; Anime loads more pages as the
-  grid scrolls. Search queries anime and TV/movie catalogs together with All / Anime / TV / Movies
-  filter chips and result rows; Back returns to where you came from.
+  All three screens have sort tabs Latest, Trending, Popular, Top rated, A–Z and load more pages as
+  the grid scrolls. TV and Movies add a leading `For you` tab when that section has watch history
+  (then selected by default instead of Latest), paging 1waves/TMDB recommendations from up to three
+  recent titles with watched titles excluded; selecting `For you` clears the genre filter, and
+  applying genres switches to Latest. TV and Movies filter genres server-side. A vertical 3-column
+  poster grid shows titles, with a header naming the selected genres joined with `·` only when a
+  genre filter is active. Search queries anime and TV/movie catalogs together with All / Anime / TV
+  / Movies filter chips and result rows; Back returns to where you came from.
 - **Progressive source resolution.** Playback starts on the first healthy stream while remaining
   providers and servers keep resolving, appending sources to the player live without reopening it.
 - **Fullscreen landscape player.** Play always opens a flat, immersive, always-dark landscape player

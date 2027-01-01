@@ -16,7 +16,6 @@ class OneShowsStoreTest {
         val store = OneShowsStore(tempFile("oneshows.json"))
 
         assertEquals("https://www.1waves.gd", store.site())
-        assertEquals("https://db.1waves.gd", OneShowsStore.deriveDatabase(store.site()))
         assertEquals("1waves", OneShowsStore.feedName(store.site()))
     }
 
@@ -29,13 +28,13 @@ class OneShowsStoreTest {
     }
 
     @Test
-    fun a_mirror_moves_both_hosts_and_persists() {
+    fun a_mirror_moves_the_site_and_persists() {
         val file = tempFile("oneshows.json")
         val store = OneShowsStore(file)
 
         assertEquals(true, store.setSite("1shows.example.org"))
         assertEquals("https://1shows.example.org", store.site())
-        assertEquals("https://db.1shows.example.org", OneShowsStore.deriveDatabase(store.site()))
+        assertEquals("1shows", OneShowsStore.feedName(store.site()))
         // a fresh store reads the same file
         assertEquals("https://1shows.example.org", OneShowsStore(file).site())
     }

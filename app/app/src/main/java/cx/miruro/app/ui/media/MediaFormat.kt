@@ -33,19 +33,3 @@ internal fun browseSearchPlaceholder(kind: MediaKind): String = when (kind) {
 internal fun cardSpotlightMeta(card: MediaCard): String =
     listOfNotNull(mediaKindLabel(card.kind), card.year?.toString(), scoreText(card.score))
         .joinToString(" · ")
-
-/**
- * OneShows detail genres use the TMDB vocabulary ("Sci-Fi & Fantasy", "Science Fiction"); fold
- * them so the sheet's labels match. "Slice of Life" and "Sports" have no TMDB equivalent.
- */
-internal fun detailGenreKeys(raw: String): Set<String> = raw.split('&', ',')
-    .map { it.trim().lowercase() }
-    .filter { it.isNotEmpty() }
-    .map { if (it == "science fiction") "sci-fi" else it }
-    .toSet()
-
-internal fun genresMatch(detailGenres: List<String>, selected: Set<String>): Boolean {
-    if (selected.isEmpty()) return true
-    val wanted = selected.map { it.trim().lowercase() }.toSet()
-    return detailGenres.any { raw -> detailGenreKeys(raw).any { it in wanted } }
-}

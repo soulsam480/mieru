@@ -2,11 +2,9 @@ package cx.miruro.app.data.oneshows
 
 import cx.miruro.app.data.ApiException
 import cx.miruro.app.data.Http
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
@@ -21,7 +19,6 @@ import okhttp3.Request
 class OneShowsApi(private val siteUrl: () -> String = { OneShowsStore.DEFAULT_SITE }) {
 
     private val site: String get() = siteUrl().trimEnd('/')
-    private val database: String get() = OneShowsStore.deriveDatabase(site)
 
     private val client =
         OkHttpClient.Builder()
@@ -40,25 +37,41 @@ class OneShowsApi(private val siteUrl: () -> String = { OneShowsStore.DEFAULT_SI
             .retryOnConnectionFailure(true)
             .build()
 
-    /**
-     * The trending feed is ids only, so each one needs a detail call. A dead id is dropped instead
-     * of failing the whole row.
-     */
-    suspend fun trending(kind: MediaKind): List<MediaCard> {
-        val feed =
-            when (kind) {
-                MediaKind.TV -> "tv"
-                MediaKind.MOVIE -> "movies"
-                MediaKind.ANIME -> return emptyList()
+    suspend fun browse(
+        kind: MediaKind,
+        sort: String,
+        genres: Set<String>,
+        page: Int,
+        today: LocalDate = LocalDate.now()
+    ): MediaPage {
+        val segment = MediaSort.apiSegment(kind) ?: return MediaPage(emptyList(), page, 0)
+        val response =
+            if (MediaSort.usesTrendingFeed(kind, sort, genres)) {
+                get(
+                    "$site/api/trending/$segment/week",
+                    SearchDto.serializer(),
+                    mapOf("page" to page.toString())
+                )
+            } else {
+                get(
+                    "$site/api/discover/$segment",
+                    SearchDto.serializer(),
+                    MediaSort.discoverParams(kind, sort, genres, page, today)
+                )
             }
-        val ids = get("$database/api/management/trending/$feed", TrendingDto.serializer()).tmdbIds
+        return response.toMediaPage(kind)
+    }
 
-        return coroutineScope {
-            ids.distinct()
-                .map { id -> async { runCatching { detail(id, kind).toCard() }.getOrNull() } }
-                .awaitAll()
-                .filterNotNull()
-        }
+    suspend fun recommendations(kind: MediaKind, id: String, page: Int = 1): MediaPage {
+        val segment = MediaSort.apiSegment(kind) ?: return MediaPage(emptyList(), page, 0)
+        if (id.isBlank()) return MediaPage(emptyList(), page, 0)
+        val response =
+            get(
+                "$site/api/$segment/$id/recommendations",
+                SearchDto.serializer(),
+                mapOf("page" to page.toString())
+            )
+        return response.toMediaPage(kind)
     }
 
     suspend fun search(query: String): List<MediaCard> {

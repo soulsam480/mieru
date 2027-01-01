@@ -122,6 +122,17 @@ class ProgressStore(file: File) {
     fun continueWatching(kind: String = ANIME, limit: Int = 12): List<ContinueItem> =
         continueItems(kind = kind, limit = limit)
 
+    /** Raw recent items for one section, newest first, including finished titles. */
+    fun recentlyWatched(kind: String, limit: Int = 12): List<ContinueItem> {
+        val current = snapshot()
+        return current.recents.values
+            .asSequence()
+            .filter { it.kind == kind }
+            .sortedByDescending { it.updatedAt }
+            .take(limit)
+            .toList()
+    }
+
     private fun continueItems(kind: String?, limit: Int): List<ContinueItem> {
         val current = snapshot()
         val byOwner = indexEpisodes(current.episodes)

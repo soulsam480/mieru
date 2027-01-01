@@ -6,7 +6,6 @@ import cx.miruro.app.data.oneshows.ProvidersDto
 import cx.miruro.app.data.oneshows.SearchDto
 import cx.miruro.app.data.oneshows.SeasonDetailDto
 import cx.miruro.app.data.oneshows.SeasonInfo
-import cx.miruro.app.data.oneshows.TrendingDto
 import cx.miruro.app.data.oneshows.TvDetailDto
 import cx.miruro.app.data.oneshows.toCard
 import cx.miruro.app.data.oneshows.toDetail
@@ -108,10 +107,30 @@ class OneShowsMappingTest {
         }
     """.trimIndent()
 
-    private val trendingJson = """
+    private val discoverJson = """
         {
-          "success": true,
-          "tmdbIds": ["5920", "95350", "2190"]
+          "page": 1,
+          "results": [
+            {
+              "id": 1396,
+              "name": "Breaking Bad",
+              "poster_path": "/anFx9aTOOYqgS3v7x3R84Kz67ly.jpg",
+              "first_air_date": "2008-01-20",
+              "vote_average": 8.959
+            },
+            {
+              "id": 559969,
+              "title": "El Camino",
+              "poster_path": null,
+              "release_date": "2019-10-11",
+              "vote_average": 7.055
+            },
+            {
+              "id": null,
+              "title": "No Id"
+            }
+          ],
+          "total_pages": 2
         }
     """.trimIndent()
 
@@ -204,16 +223,38 @@ class OneShowsMappingTest {
     }
 
     @Test
-    fun trending_ids_hydrate_into_cards_with_the_requested_identity() {
-        val feed = OneShowsJson.decodeFromString(TrendingDto.serializer(), trendingJson)
+    fun discover_rows_without_media_type_map_with_the_requested_kind() {
+        val page = OneShowsJson.decodeFromString(SearchDto.serializer(), discoverJson)
 
-        assertTrue(feed.success)
-        assertEquals(listOf("5920", "95350", "2190"), feed.tmdbIds)
+        assertEquals(2, page.totalPages)
+        assertNull(page.results.first().toCard())
 
-        val detail =
+        val show = page.results.first().toCard(MediaKind.TV)!!
+        assertEquals("1396", show.id)
+        assertEquals(MediaKind.TV, show.kind)
+        assertEquals("Breaking Bad", show.title)
+        assertEquals(
+            "https://image.tmdb.org/t/p/w500/anFx9aTOOYqgS3v7x3R84Kz67ly.jpg",
+            show.posterUrl
+        )
+        assertEquals(2008, show.year)
+        assertEquals(8.959, show.score!!, 0.0001)
+
+        val movie = page.results[1].toCard(MediaKind.MOVIE)!!
+        assertEquals("559969", movie.id)
+        assertEquals(MediaKind.MOVIE, movie.kind)
+        assertEquals("El Camino", movie.title)
+        assertNull(movie.posterUrl)
+        assertEquals(2019, movie.year)
+        assertNull(page.results[2].toCard(MediaKind.MOVIE))
+    }
+
+    @Test
+    fun detail_rows_still_map_into_cards_with_their_own_identity() {
+        val card =
             OneShowsJson.decodeFromString(TvDetailDto.serializer(), tvDetailJson)
-                .toDetail(feed.tmdbIds.first())
-        val card = detail.toCard()
+                .toDetail("5920")
+                .toCard()
 
         assertEquals("5920", card.id)
         assertEquals(MediaKind.TV, card.kind)

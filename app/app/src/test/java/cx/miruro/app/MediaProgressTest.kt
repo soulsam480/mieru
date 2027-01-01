@@ -217,6 +217,71 @@ class MediaProgressTest {
     }
 
     @Test
+    fun recently_watched_includes_finished_titles_newest_first() = runBlocking {
+        val store = ProgressStore(tempFile("progress.json"))
+        store.save(
+            "tv-1",
+            "Finished Show",
+            episode = 1,
+            positionMs = 9_600,
+            durationMs = 10_000,
+            season = 1,
+            kind = "TV"
+        )
+        store.save(
+            "tv-2",
+            "Latest Show",
+            episode = 1,
+            positionMs = 2_000,
+            durationMs = 10_000,
+            season = 1,
+            kind = "TV"
+        )
+
+        assertEquals(listOf("Latest Show"), store.continueWatching("TV").map { it.title })
+        val recent = store.recentlyWatched("TV")
+        assertEquals(listOf("Latest Show", "Finished Show"), recent.map { it.title })
+        assertEquals("tv-2", recent.first().animeId)
+    }
+
+    @Test
+    fun recently_watched_filters_by_kind_and_honors_limit() = runBlocking {
+        val store = ProgressStore(tempFile("progress.json"))
+        store.save("anime-1", "Anime", episode = 1, positionMs = 1_000, durationMs = 9_000)
+        store.save(
+            "movie-1",
+            "Film",
+            episode = 1,
+            positionMs = 2_000,
+            durationMs = 9_000,
+            kind = "MOVIE"
+        )
+        store.save(
+            "tv-1",
+            "Show One",
+            episode = 1,
+            positionMs = 3_000,
+            durationMs = 9_000,
+            season = 1,
+            kind = "TV"
+        )
+        store.save(
+            "tv-2",
+            "Show Two",
+            episode = 1,
+            positionMs = 4_000,
+            durationMs = 9_000,
+            season = 1,
+            kind = "TV"
+        )
+
+        assertEquals(listOf("Film"), store.recentlyWatched("MOVIE").map { it.title })
+        assertEquals(listOf("Show Two", "Show One"), store.recentlyWatched("TV").map { it.title })
+        assertEquals(listOf("Show Two"), store.recentlyWatched("TV", limit = 1).map { it.title })
+        assertEquals(listOf("Anime"), store.recentlyWatched("ANIME").map { it.title })
+    }
+
+    @Test
     fun continue_watching_is_split_by_section() = runBlocking {
         val store = ProgressStore(tempFile("progress.json"))
         store.save("anime-1", "Anime", episode = 1, positionMs = 1_000, durationMs = 9_000)

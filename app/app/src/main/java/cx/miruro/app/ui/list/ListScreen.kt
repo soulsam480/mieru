@@ -69,8 +69,10 @@ fun ListScreen(
         }
     }
     LaunchedEffect(shouldLoadMore, state.error, state.loadingMore, state.loading) {
-        // Re-keyed on the error so a failed page retries instead of waiting for the next scroll.
-        if (shouldLoadMore && state.hasMore && !state.loadingMore && !state.loading) {
+        // A failed page waits for the Retry row instead of re-firing on every recomposition.
+        if (shouldLoadMore && state.hasMore && state.error == null &&
+            !state.loadingMore && !state.loading
+        ) {
             vm.loadMore()
         }
     }

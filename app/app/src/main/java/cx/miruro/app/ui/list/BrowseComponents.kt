@@ -3,6 +3,7 @@ package cx.miruro.app.ui.list
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -204,16 +206,21 @@ private fun GenresButton(onClick: () -> Unit) {
 }
 
 @Composable
-internal fun BrowseSortTabs(selected: String, onSelect: (String) -> Unit) {
+internal fun BrowseSortTabs(
+    selected: String,
+    onSelect: (String) -> Unit,
+    tabs: List<Pair<String, String>> = SORTS
+) {
     val colors = SlateTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp),
+            .height(28.dp)
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        SORTS.forEach { (value, label) ->
+        tabs.forEach { (value, label) ->
             val active = value == selected
             Column(
                 modifier = Modifier
