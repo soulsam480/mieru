@@ -67,6 +67,8 @@ import cx.miruro.app.ui.components.SlateIcons
 import cx.miruro.app.ui.components.SlatePillButton
 import cx.miruro.app.ui.components.SlateSegmentedControl
 import cx.miruro.app.ui.components.SlateSwitch
+import cx.miruro.app.ui.components.shareAppText
+import cx.miruro.app.ui.components.shareText
 import kotlinx.coroutines.launch
 
 private val SourceNameStyle = SlateTypography.SheetRowTitle.copy(fontWeight = FontWeight.Bold)
@@ -86,7 +88,8 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val colors = LocalSlateColors.current
-    val app = LocalContext.current.applicationContext as MiruroApp
+    val context = LocalContext.current
+    val app = context.applicationContext as MiruroApp
     val theme = app.theme
     val themeMode by theme.mode.collectAsStateWithLifecycle()
 
@@ -490,6 +493,39 @@ fun SettingsScreen(
                     }
                 }
                 updateStatus?.let { StatusLine(it) }
+            }
+
+            SettingsSection(SlateIcons.Share2, "SHARE MIERU") {
+                SlateCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                "Share the latest release",
+                                style = SlateTypography.SettingValue,
+                                color = colors.text,
+                                maxLines = 1
+                            )
+                            Text(
+                                "Send the download link to a friend",
+                                style = SlateTypography.SubtitleAction,
+                                color = colors.text2,
+                                maxLines = 2
+                            )
+                        }
+                        SlateSettingButton(
+                            label = "Share",
+                            onClick = { shareText(context, shareAppText()) },
+                            primary = true
+                        )
+                    }
+                }
             }
         }
     }
