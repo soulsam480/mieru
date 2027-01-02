@@ -147,12 +147,14 @@ Watching shows the latest unfinished episode per show, stays visible when one ep
 others remain, and promotes an episode as soon as it opens or auto-plays next. Prev and earlier
 seasons let you move backwards; TV detail shows episode progress bars, resumes saved positions, and
 the TV tab refreshes on return. Unknown-duration streams still save progress. All progress remains
-device-local. Settings has six sections: `SOURCES` (radio-select the active source, `Active` pill,
+device-local. Settings has seven sections: `SOURCES` (radio-select the active source, `Active` pill,
 delete non-active sources, `Test` / `Reset`; default `https://www.miruro.cx`), `ADD A SOURCE`
 (`Name (optional)`, `Base URL`, `Add`), `1WAVES · TV & MOVIES` (site URL, default
 `https://www.1waves.gd`, `Save` / `Reset`), `PLAYBACK` (`Sub` / `Dub` segmented control,
-`Auto-skip intro & outro` switch), `APPEARANCE` (`System` / `Light` / `Dark`), and `UPDATES`
-(`Installed <version>`, `Check`, and `Download & install` when an update is available).
+`Auto-skip intro & outro` switch), `APPEARANCE` (`System` / `Light` / `Dark`), `UPDATES`
+(`Installed <version>`, `Check`, and `Download & install` when an update is available), and
+`SHARE MIERU` (`Share`, opening the Android share sheet with the latest release link
+`https://github.com/soulsam480/mieru/releases/latest`).
 
 Updates check GitHub's latest release and show a Slate-styled bar above the bottom bar on browse,
 Search, Library, and detail screens (hidden in Settings and the player) with `Update <version>
